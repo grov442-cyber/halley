@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halley · liquidation insurance for Solana traders</title>
+<meta name="description" content="Check a perp trade before you open it, insure the liquidation in one tap on a Solana prediction market, and learn afterwards whether the result was luck or skill.">
+<meta name="theme-color" content="#09090A">
+<link rel="icon" href="/favicon.svg?v=2" type="image/svg+xml" sizes="any">
+<script>(function(){var q=new URLSearchParams(location.search).get('theme');var t=q||localStorage.getItem('halley-theme')||'dark';document.documentElement.dataset.theme=t;})();</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500&family=Geist+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="/styles.css?v=__V__">
+</head>
+<body>
+<header><div class="wrap">
+  <a class="logo" href="/" aria-label="Halley home">
+    <svg viewBox="0 0 20 20" aria-hidden="true"><defs><linearGradient id="lg" x1="1" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#FF6A3D"/><stop offset="1" stop-color="#FF6A3D" stop-opacity="0"/></linearGradient></defs>
+      <path d="M2 4 L14.2 12.6 L12.6 14.2 Z" fill="url(#lg)"/><circle cx="14.5" cy="14.5" r="3.5" fill="#FF6A3D"/></svg>
+    Halley</a>
+  <nav><a href="#check" aria-current="page">Check</a><a href="#live">Policies</a><a href="#court">Court</a><a href="#record">Track record</a></nav>
+  <span class="sp"></span>
+  <span class="net"><i></i>Solana devnet</span>
+  <button class="theme-btn" id="theme" aria-label="Switch theme">
+    <svg class="icon moon" viewBox="0 0 16 16"><path d="M13.5 9.5A5.5 5.5 0 0 1 6.5 2.5a5.5 5.5 0 1 0 7 7Z"/></svg>
+    <svg class="icon sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/></svg>
+  </button>
+  <div class="acct">
+    <button class="btn btn-2" id="wallet">Connect wallet</button>
+    <div class="acct-menu hidden" id="acctMenu"><div class="who2 num" id="acctAddr"></div><div class="bal num" id="acctBal">—</div><button id="getFunds">Get test mUSDC</button><button id="copyAddr">Copy address</button><button id="logout">Disconnect</button></div>
+  </div>
+</div></header>
+
+<main class="wrap">
+  <div class="intro">
+    <h1 class="in-1">Know what your trade risks. <span>Insure the liquidation in one tap.</span></h1>
+    <div class="in-2">
+      <p>Before the trade, Halley prices your liquidation, stop and target from a calibrated model. While you hold, it insures the liquidation as a pm-AMM market on Solana. After, it tells you whether the result was luck or skill. We never say where price goes. We say what your risk costs.</p>
+      <div class="acts"><a class="btn btn-acc btn-lg" href="#check">Check a trade</a><a class="btn btn-2 btn-lg" href="#live">Live policies</a></div>
+    </div>
+  </div>
+
+  <div class="step in-3"><b class="num">1</b>Before the trade · check it</div>
+  <div class="panel ck in-3" id="check">
+    <form class="ck-form" id="ckForm" autocomplete="off">
+      <label class="search ck-asset"><svg class="icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
+        <input id="ckQ" placeholder="BTC, SOL or any Solana token" aria-label="Asset" spellcheck="false"><span class="tag" id="ckSrc">engine</span>
+        <div class="dd hidden" id="ckDd" role="listbox"></div></label>
+      <div class="ck-row"><span class="ck-l">Side</span><div class="seg" id="ckSide" role="group"><span class="pill"></span><button type="button" data-d="long" aria-pressed="true">Long</button><button type="button" data-d="short" aria-pressed="false">Short</button></div></div>
+      <div class="ck-row"><span class="ck-l">Leverage</span><div class="ck-lev"><input type="range" id="ckLev" min="1" max="50" step="0.5" value="10"><b class="num" id="ckLevV">10×</b></div></div>
+      <div class="ck-row"><span class="ck-l">Hold for</span><div class="seg" id="ckDays" role="group"><span class="pill"></span><button type="button" data-d="0" aria-pressed="false" title="10-minute demo">10m</button><button type="button" data-d="1" aria-pressed="false">1d</button><button type="button" data-d="3" aria-pressed="false">3d</button><button type="button" data-d="7" aria-pressed="true">7d</button><button type="button" data-d="14" aria-pressed="false">14d</button></div></div>
+      <div class="ck-3">
+        <label class="amt"><span>Entry</span><input id="ckEntry" type="number" step="any" inputmode="decimal" placeholder="spot"></label>
+        <label class="amt"><span>Stop</span><input id="ckStop" type="number" step="any" inputmode="decimal" placeholder="—"></label>
+        <label class="amt"><span>Target</span><input id="ckTarget" type="number" step="any" inputmode="decimal" placeholder="—"></label>
+      </div>
+      <small class="t3" id="ckNote">Prices from CoinGecko. Risk from the Halley engine; for tokens outside its list the engine runs an open model on CoinGecko history.</small>
+    </form>
+    <div class="ck-out" id="ckOut">
+      <div class="ck-head"><span class="t3" id="ckWho">—</span><span class="t3 num" id="ckWhen"></span></div>
+      <div class="ck-liq">
+        <div><div class="k">Chance to touch liquidation</div><div class="v big num" id="ckTouch">—</div></div>
+        <div><div class="k">Liquidation price</div><div class="v num" id="ckLiq">—</div><small class="t3 num" id="ckLiqD"></small></div>
+        <div><div class="k">Leverage that keeps it under 5%</div><div class="v num" id="ckSafe">—</div></div>
+      </div>
+      <div class="ck-bar"><i id="ckBar"></i><b style="left:5%"></b></div>
+      <div class="facts ck-facts" id="ckFacts"></div>
+      <div class="ck-ins">
+        <div><b>Insure this position</b><p class="t3" id="ckInsTxt">A policy pays 1 mUSDC per unit if the liquidation price is touched before the date.</p></div>
+        <label class="amt"><span>Cover</span><input id="ckCover" type="number" min="1" max="500" step="1" value="50" inputmode="decimal"><span class="t3">mUSDC</span></label>
+        <button class="btn btn-acc btn-lg" id="ckInsure" type="button">Insure</button>
+        <small class="t3" id="ckCost">—</small>
+      </div>
+    </div>
+    <div class="ck-more">
+      <div><h3>Crowd on the futures</h3><div class="facts" id="ckCrowd"><div><span>Engine coins only</span><span>—</span></div></div></div>
+      <div><h3>Chart setups, and how they worked on our history</h3><div id="ckTa" class="ck-ta"><div class="t3">Engine coins only.</div></div></div>
+    </div>
+  </div>
+
+  <div class="banner hidden" id="banner"><i></i><span id="bannerText">Live market data is being connected. Prices appear here as soon as it is on.</span></div>
+
+
+  <div class="strip">
+    <div><b class="num" id="stripCov">—</b><span id="stripCovL">of 7-day ranges held on history, target 80%</span></div>
+    <div><b>101 coins + long tail</b><span>engine coins, and any Solana token through CoinGecko onchain data</span></div>
+    <div><b>1 tap</b><span>to insure a liquidation on pm-AMM</span></div>
+    <div><b>Blink</b><span>buy or sell cover from X, Telegram or Discord</span></div>
+  </div>
+
+  <section id="live">
+    <div class="step"><b class="num">2</b>While you hold · insure it</div>
+    <div class="sh"><div><h2>Policies and markets</h2><p>Each policy is a pm-AMM market opened at the engine's chance of touch. YES pays 1 mUSDC if the price touches the level before the close, settled on the CoinGecko low or high over the period. The small number next to the crowd price is how far traders have moved from the engine.</p></div>
+      <div class="seg" id="liveTab" role="group" aria-label="Markets filter"><span class="pill"></span><button data-d="live" aria-pressed="true">Live</button><button data-d="mine" aria-pressed="false">Mine</button><button data-d="settled" aria-pressed="false">Settled</button></div></div>
+    <div class="panel tbl">
+      <table>
+        <thead><tr><th>Question</th><th class="r">Fair at open</th><th class="r">Crowd now</th><th class="r hide-m">Pool</th><th class="r">Closes</th></tr></thead>
+        <tbody id="liveRows"><tr><td colspan="5" class="t3">Loading…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="levels">
+    <div class="sh"><div><h2>Price any level</h2><p>No position to insure? Ask whether any Solana token will be above or below a level by a date. Halley prices it from the engine or from onchain history, and opens the market at that price. Drag the level on the chart.</p></div></div>
+  <div class="panel inst" id="inst">
+    <div class="inst-bar">
+      <label class="search"><svg class="icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
+        <input id="q" placeholder="Token, symbol or mint address" aria-label="Search token" autocomplete="off" spellcheck="false"><kbd>⌘K</kbd>
+        <div class="dd hidden" id="dd" role="listbox"></div></label>
+      <span class="sp"></span>
+      <div class="legend"><span><b></b>priced now</span><span><b class="o"></b>settled</span><span><b class="a"></b>selected</span></div>
+    </div>
+
+    <div class="sky" id="sky">
+      <svg id="orbit" viewBox="-10 0 740 560" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Questions placed on an orbit by their closing date"></svg>
+      <div class="tip" id="tip"></div>
+      <div class="note">Orbit = calendar. Each tick is one day; questions sit on the day they close. Settled markets will fill the dashed half.</div>
+    </div>
+
+    <aside class="side" aria-label="Selected question" id="side">
+      <div class="side-h">
+        <div class="who"><span class="av" id="av">…</span><span id="who" class="num">Loading</span><span class="tag" id="src">open model</span></div>
+        <h3 id="qtxt">Pick a token to price</h3>
+        <div class="closes"><span>closes</span><span class="num" id="cd">—</span></div>
+      </div>
+      <div class="odds">
+        <div><div class="k">Fair YES</div><div class="v big num" id="py">—</div></div>
+        <div><div class="k">Fair NO</div><div class="v num" id="pn">—</div></div>
+        <div><div class="k">From spot</div><div class="v num" id="pd">—</div></div>
+      </div>
+      <div class="tailbox">
+        <div class="row"><span>Where the price has been, 60 days · drag the level</span><div class="seg" id="days" role="group" aria-label="Days to close"><span class="pill"></span><button data-d="1" aria-pressed="false">1d</button><button data-d="3" aria-pressed="false">3d</button><button data-d="7" aria-pressed="true">7d</button><button data-d="14" aria-pressed="false">14d</button></div></div>
+        <svg id="tail" aria-label="Price history and the level"></svg>
+      </div>
+      <div class="facts">
+        <div><span>Seed price of YES</span><span class="num" id="seed">—</span></div>
+        <div><span>80% range held on history</span><span class="num" id="cov">—</span></div>
+        <div><span>Settles on</span><span>CoinGecko price at close</span></div>
+      </div>
+      <div class="side-f">
+        <button class="btn btn-acc btn-lg" id="open">Connect wallet to open</button>
+        <button class="btn btn-2 btn-lg" id="blink" aria-label="Copy link"><svg class="icon" viewBox="0 0 16 16"><rect x="5" y="5" width="8.5" height="8.5" rx="2"/><path d="M11 5V3.5A1.5 1.5 0 0 0 9.5 2h-6A1.5 1.5 0 0 0 2 3.5v6A1.5 1.5 0 0 0 3.5 11H5"/></svg>Link</button>
+        <small>Solana devnet, test funds only. Data by CoinGecko.</small>
+      </div>
+    </aside>
+  </div>
+  </section>
+
+  <section id="court">
+    <div class="step"><b class="num">3</b>After · judge it</div>
+    <div class="sh"><div><h2>Court: luck or skill</h2><p>Your bets on Halley markets, judged by the engine: return per dollar with a 95% interval against the price you paid, and whether you only ever bet one way. A run of wins is not skill until the interval says so.</p></div>
+      <div class="seg" id="courtTab" role="group" aria-label="Whose bets"><span class="pill"></span><button data-d="mine" aria-pressed="true">Mine</button><button data-d="all" aria-pressed="false">Everyone</button></div></div>
+    <div class="panel court">
+      <div class="court-v"><div class="k">Verdict</div><div class="v big" id="crV">—</div><p class="t3" id="crWhy">Connect a wallet and settle a few bets to get a verdict.</p></div>
+      <div class="facts" id="crFacts"></div>
+      <div class="court-t" id="crBets"></div>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="sh"><div><h2>How it works</h2><p>Three steps, every number visible before you sign.</p></div></div>
+    <div class="panel how">
+      <div><div class="n num">01</div><h3>Check</h3><p>The Halley engine spreads the price to your date from a calibrated distribution and returns the liquidation price, the chance it gets touched, and the leverage that keeps that chance under 5%. Tokens it does not cover use an open model on CoinGecko onchain history.</p><svg id="m1" viewBox="0 0 320 120" preserveAspectRatio="none"></svg></div>
+      <div><div class="n num">02</div><h3>Insure</h3><p>One tap opens a pm-AMM market at that chance. Your cover is YES: 1 mUSDC per unit if the liquidation price is touched. Anyone can take the other side, on the site or from a Blink. Pools under $100K are not insured.</p><svg id="m2" viewBox="0 0 320 120" preserveAspectRatio="none"></svg></div>
+      <div><div class="n num">03</div><h3>Settle and judge</h3><p>At the close Halley reads the CoinGecko low (for a long) or high (for a short) over the period and settles on chain. Winners claim. The court then splits your results into luck and skill.</p><svg id="m3" viewBox="0 0 320 120" preserveAspectRatio="none"></svg></div>
+    </div>
+  </section>
+
+  <section id="record">
+    <div class="sh"><div><h2>Track record</h2><p>Every price we set is checked against what happened. Ranges are tested walking forward through history without looking ahead, and every settled policy and market is listed below with what we priced. An honest 80% range holds about 80% of the time.</p></div></div>
+    <div class="rec">
+      <div class="panel cov"><div class="k" id="c1k">7-day ranges</div><div class="v num" id="c1v">—</div><div class="scale"><i id="c1b"></i><b></b></div><div class="scale-l num"><span>0</span><span>target 80</span><span>100</span></div></div>
+      <div class="panel cov"><div class="k" id="c2k">1-day ranges</div><div class="v num" id="c2v">—</div><div class="scale"><i id="c2b"></i><b></b></div><div class="scale-l num"><span>0</span><span>target 80</span><span>100</span></div></div>
+      <div class="panel ledger" id="ledger"><div class="empty"><span>Settled policies and markets appear here with what we priced and what happened. None yet.</span></div></div>
+    </div>
+  </section>
+</main>
+
+<footer><div class="wrap"><span>Halley</span><span>Solana devnet · test funds only</span><span class="sp"></span><span>Data by CoinGecko</span><span>Markets on pm-AMM</span><span>Not investment advice</span></div></footer>
+
+<div class="scrim" id="scrim" aria-hidden="true">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt">
+    <button class="x" id="mx" aria-label="Close"><svg class="icon" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+    <h3 id="mt">Connect a Solana wallet</h3>
+    <p>You sign a short message to prove the address is yours. It sends nothing and costs nothing.</p>
+    <div class="wl" id="wl"></div>
+    <div class="err hidden" id="merr"></div>
+  </div>
+</div>
+<div class="scrim" id="mscrim" aria-hidden="true">
+  <div class="modal mkt" role="dialog" aria-modal="true" aria-labelledby="mq">
+    <button class="x" id="mkx" aria-label="Close"><svg class="icon" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+    <div class="mk-top"><span class="tag" id="mkState">live</span><span class="t3 num" id="mkClose"></span></div>
+    <h3 id="mq">—</h3>
+    <div class="odds mk-odds">
+      <div><div class="k">Crowd YES</div><div class="v big num" id="mkCrowd">—</div></div>
+      <div><div class="k">Fair at open</div><div class="v num" id="mkFair">—</div></div>
+      <div><div class="k">Pool</div><div class="v num" id="mkPool">—</div></div>
+    </div>
+    <div class="mk-trade" id="mkTrade">
+      <label class="amt"><span>Amount</span><input id="mkAmt" type="number" min="1" max="500" step="1" value="10" inputmode="decimal"><span class="t3">mUSDC</span></label>
+      <div class="mk-btns"><button class="btn btn-yes btn-lg" id="buyYes">Buy YES</button><button class="btn btn-no btn-lg" id="buyNo">Buy NO</button></div>
+      <div class="t3 mk-q" id="mkQuote"></div>
+    </div>
+    <div class="facts mk-facts" id="mkFacts"></div>
+    <div class="mk-foot"><button class="btn btn-2" id="mkBlink">Copy Blink</button><a class="btn btn-2" id="mkScan" target="_blank" rel="noopener">Solscan</a></div>
+    <div class="err hidden" id="mkErr"></div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script src="/app.js?v=__V__" type="module"></script>
+</body>
+</html>

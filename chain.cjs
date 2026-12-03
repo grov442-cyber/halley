@@ -1,0 +1,192 @@
+// Solana devnet side of Halley: pm-AMM markets through the open @pm-amm/sdk.
+// CommonJS on purpose: @anchor-lang/core is CJS and the SDK's ESM build fails under raw Node.
+// The builder key (HALLEY_BUILDER_KEY, devnet only) lives in a Railway variable and never leaves this process.
+"use strict";
+const { Connection, Keypair, PublicKey, Transaction, ComputeBudgetProgram, LAMPORTS_PER_SOL } = require("@solana/web3.js");
+const { AnchorProvider, Wallet } = require("@anchor-lang/core");
+const { getAssociatedTokenAddressSync, createAssociatedTokenAccountIdempotentInstruction } = require("@solana/spl-token");
+const { PmAmmClient } = require("@pm-amm/sdk");
+const { capitalPhi, phi, i80f48ToNumber } = require("@pm-amm/sdk/math");
+
+const PROGRAM_ID = new PublicKey("GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y");
+const USDC_MINT = new PublicKey("3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ"); // devnet mock USDC, 6 dp
+const FAUCET = "https://pm-amm-devnet.vercel.app/api/faucet";
+const RPC = process.env.SOLANA_RPC || "https://api.devnet.solana.com";
+if (/mainnet/i.test(RPC)) throw new Error("devnet only");
+
+const connection = new Connection(RPC, "confirmed");
+let builder = null, client = null, reader = null;
+function keypair() {
+  if (builder) return builder;
+  const raw = process.env.HALLEY_BUILDER_KEY;
+  if (!raw) return null;
+  builder = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(raw)));
+  return builder;
+}
+function signer() {
+  if (client) return client;
+  const kp = keypair(); if (!kp) throw Object.assign(new Error("chain_not_configured"), { status: 503 });
+  const provider = new AnchorProvider(connection, new Wallet(kp), { commitment: "confirmed" });
+  client = PmAmmClient.fromProvider(provider, PROGRAM_ID, USDC_MINT);
+  return client;
+}
+function ro() { return reader ??= PmAmmClient.readOnly(connection, PROGRAM_ID, USDC_MINT); }
+const pk = (s) => { try { return new PublicKey(s); } catch { throw Object.assign(new Error("bad_address"), { status: 400 }); } };
+
+/* ---------- exact quotes (port of the pm-AMM helpers: accrual to now, 2% fee on the USDC leg) ---------- */
+const FEE_BPS = 200, Z_CLAMP = 5.9;
+function marketState(m, now = Math.floor(Date.now() / 1000)) {
+  const endTs = m.endTs.toNumber(), lZero = i80f48ToNumber(m.lZero);
+  const secondsLeft = Math.max(endTs - now, 0);
+  const lEff = lZero * Math.sqrt(Math.max(endTs - now, 1));
+  const lLast = lZero * Math.sqrt(Math.max(endTs - m.lastAccrualTs.toNumber(), 1));
+  const scale = lLast > 0 ? lEff / lLast : 0;
+  const x = i80f48ToNumber(m.reserveYes) * scale, y = i80f48ToNumber(m.reserveNo) * scale;
+  const winner = m.winningSide === 1 ? "yes" : m.winningSide === 2 ? "no" : null;
+  const price = winner ? (winner === "yes" ? 1 : 0) : lEff > 0 ? capitalPhi((y - x) / lEff) : 0.5;
+  return { x, y, lEff, price, secondsLeft, expired: secondsLeft === 0, resolved: Boolean(m.resolved), winner };
+}
+const base = (u) => u * capitalPhi(u) + phi(u);
+function solveU(f, target, increasing) {
+  let lo = -40, hi = 40;
+  for (let i = 0; i < 200; i++) { const mid = (lo + hi) / 2, v = f(mid); if (increasing ? v < target : v > target) lo = mid; else hi = mid; }
+  return (lo + hi) / 2;
+}
+const xFromY = (y, L) => y - L * solveU(base, y / L, true);
+const yFromX = (x, L) => x + solveU((v) => base(v) - v, x / L, false) * L;
+function curveOut(s, dir, dIn) {
+  const { x, y, lEff: L } = s, clampZ = (z) => Math.max(-Z_CLAMP, Math.min(Z_CLAMP, z));
+  switch (dir) {
+    case "usdcToYes": return dIn + (x - xFromY(y + dIn, L));
+    case "usdcToNo": return dIn + (y - yFromX(x + dIn, L));
+    case "yesToUsdc": return y - L * base(clampZ((y - x - dIn) / L));
+    case "noToUsdc": { const z = clampZ((y - x + dIn) / L); return x - L * (base(z) - z); }
+  }
+  throw new Error("bad_direction");
+}
+function quoteSwap(m, dir, amountIn) {
+  const s = marketState(m);
+  if (s.resolved || s.expired) throw Object.assign(new Error("market_closed"), { status: 409 });
+  const usdcIn = dir === "usdcToYes" || dir === "usdcToNo", usdcOut = dir === "yesToUsdc" || dir === "noToUsdc";
+  const feeIn = usdcIn ? Math.floor((amountIn * FEE_BPS) / 10_000) : 0;
+  const gross = Math.max(Math.floor(curveOut(s, dir, amountIn - feeIn)), 0);
+  const feeOut = usdcOut ? Math.floor((gross * FEE_BPS) / 10_000) : 0;
+  return { out: gross - feeOut, fee: feeIn + feeOut };
+}
+
+/* ---------- builder wallet ---------- */
+async function builderStatus() {
+  const kp = keypair(); if (!kp) return { configured: false };
+  const [lamports, usdc] = await Promise.all([connection.getBalance(kp.publicKey), tokenBalance(kp.publicKey, USDC_MINT)]);
+  return { configured: true, address: kp.publicKey.toBase58(), sol: lamports / LAMPORTS_PER_SOL, usdc };
+}
+async function tokenBalance(owner, mint) {
+  try { return Number((await connection.getTokenAccountBalance(getAssociatedTokenAddressSync(mint, owner))).value.uiAmount) || 0; }
+  catch { return 0; }
+}
+async function faucet(wallet, role) {
+  const res = await fetch(FAUCET, { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify(role ? { wallet, role } : { wallet }), signal: AbortSignal.timeout(20000) });
+  const body = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, ...body };
+}
+/** Keep the builder stocked with mUSDC (faucet: once an hour). */
+async function topUpBuilder(minUsdc = 300) {
+  const kp = keypair(); if (!kp) return null;
+  if ((await tokenBalance(kp.publicKey, USDC_MINT)) >= minUsdc) return null;
+  return faucet(kp.publicKey.toBase58());
+}
+
+/* ---------- markets ---------- */
+async function createMarket({ name, durationSecs, initialPriceBps, depositUsdc }) {
+  const c = signer();
+  const r = await c.send.createMarket({ name, durationSecs, initialPriceBps, depositUsdc });
+  return { marketId: Number(r.marketId), pda: String(r.marketPda), signature: r.signature };
+}
+async function readMarkets(pdas) {
+  if (!pdas.length) return [];
+  const ms = await ro().program.account.market.fetchMultiple(pdas.map(pk));
+  return ms.map((m, i) => {
+    if (!m) return null;
+    const s = marketState(m);
+    return { pda: pdas[i], price: s.price, secondsLeft: s.secondsLeft, expired: s.expired, resolved: s.resolved, winner: s.winner,
+      endTs: m.endTs.toNumber(), liquidity: (s.x + s.y) / 1e6, authority: m.authority.toBase58() };
+  });
+}
+async function resolveMarket(pda, side) { return signer().send.resolveMarket(pk(pda), side); }
+
+/** Unsigned trade transaction for the user's own wallet (the user pays the fee and signs). */
+async function buildTrade(user, pda, action, amount, opts = {}) {
+  const owner = pk(user), market = pk(pda), c = ro();
+  // Sponsored: Halley's devnet wallet pays the network fee and token-account rent, so a fresh wallet needs no SOL.
+  const kp = keypair();
+  const sponsor = Boolean(opts.sponsor && kp && (await connection.getBalance(owner)) < 0.01 * LAMPORTS_PER_SOL);
+  const payer = sponsor ? kp.publicKey : owner;
+  const m = await c.fetchMarket(market);
+  if (!m) throw Object.assign(new Error("not_found"), { status: 404 });
+  const yesMint = c.yesMint(market), noMint = c.noMint(market);
+  const ixs = [ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 })];
+  let summary;
+  if (action === "claim") {
+    if (!m.resolved) throw Object.assign(new Error("not_resolved"), { status: 409 });
+    ixs.push(createAssociatedTokenAccountIdempotentInstruction(payer, getAssociatedTokenAddressSync(USDC_MINT, owner), owner, USDC_MINT));
+    ixs.push(await c.ix.claimWinnings({ signer: owner, market }));
+    summary = { action };
+  } else {
+    const dir = { buyYes: "usdcToYes", buyNo: "usdcToNo", sellYes: "yesToUsdc", sellNo: "noToUsdc" }[action];
+    if (!dir) throw Object.assign(new Error("bad_action"), { status: 400 });
+    const raw = Math.round(amount * 1e6);
+    if (!(raw >= 100_000 && raw <= 500_000_000)) throw Object.assign(new Error("bad_amount"), { status: 400 });
+    const q = quoteSwap(m, dir, raw);
+    if (q.out <= 0) throw Object.assign(new Error("too_small"), { status: 400 });
+    const minOut = Math.floor((q.out * 9_900) / 10_000);
+    for (const mint of [yesMint, noMint, USDC_MINT])
+      ixs.push(createAssociatedTokenAccountIdempotentInstruction(payer, getAssociatedTokenAddressSync(mint, owner), owner, mint));
+    ixs.push(await c.ix.swap({ signer: owner, market, direction: dir, amountIn: raw, minOutput: minOut, creatorAuthority: m.authority }));
+    summary = { action, amount, out: q.out / 1e6, fee: q.fee / 1e6 };
+  }
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
+  const tx = new Transaction({ feePayer: payer, blockhash, lastValidBlockHeight }).add(...ixs);
+  const message = tx.serializeMessage();
+  return { tx: tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64"),
+    message: message.toString("base64"), summary: { ...summary, sponsored: sponsor } };
+}
+
+/** Submit a transaction we built: either a fully signed one, or our message plus the user's signature. */
+async function submit({ tx, signature, signed, user }) {
+  let t;
+  if (signed) t = Transaction.from(Buffer.from(signed, "base64"));
+  else { t = Transaction.from(Buffer.from(tx, "base64")); t.addSignature(pk(user), Buffer.from(signature, "base64")); }
+  const kp = keypair();
+  if (kp && t.feePayer && t.feePayer.equals(kp.publicKey)) t.partialSign(kp); // only ever on transactions we built (checked by the caller)
+  if (!t.verifySignatures()) throw Object.assign(new Error("bad_signature"), { status: 400 });
+  let sig;
+  try { sig = await connection.sendRawTransaction(t.serialize(), { skipPreflight: false, maxRetries: 3 }); }
+  catch (e) {
+    const logs = (e && e.logs) || [];
+    console.error("send failed", String(e && e.message).split("\n")[0], logs.slice(-3).join(" | "));
+    const slip = logs.some((l) => /SlippageExceeded|6007/.test(l));
+    const funds = logs.some((l) => /insufficient/i.test(l)) || /insufficient|0x1\b/i.test(String(e && e.message));
+    throw Object.assign(new Error(slip ? "price_moved" : funds ? "insufficient_funds" : "tx_failed"), { status: 409 });
+  }
+  const conf = await connection.confirmTransaction({ signature: sig, blockhash: t.recentBlockhash, lastValidBlockHeight: t.lastValidBlockHeight ?? (await connection.getBlockHeight()) + 150 }, "confirmed");
+  if (conf.value.err) throw Object.assign(new Error("tx_failed"), { status: 409, sig });
+  return sig;
+}
+/** Bytes of the message we built, to check a signed transaction is ours before relaying it. */
+function messageOf(b64) { return Transaction.from(Buffer.from(b64, "base64")).serializeMessage().toString("base64"); }
+
+async function wallet(user, pdas = []) {
+  const owner = pk(user), c = ro();
+  const [lamports, usdc] = await Promise.all([connection.getBalance(owner), tokenBalance(owner, USDC_MINT)]);
+  const positions = [];
+  for (const pda of pdas.slice(0, 20)) {
+    const market = pk(pda);
+    const [yes, no] = await Promise.all([tokenBalance(owner, c.yesMint(market)), tokenBalance(owner, c.noMint(market))]);
+    if (yes || no) positions.push({ pda, yes, no });
+  }
+  return { address: user, sol: lamports / LAMPORTS_PER_SOL, usdc, positions };
+}
+
+module.exports = { PROGRAM_ID: PROGRAM_ID.toBase58(), USDC_MINT: USDC_MINT.toBase58(), builderStatus, topUpBuilder, faucet,
+  createMarket, readMarkets, resolveMarket, buildTrade, submit, messageOf, wallet };
