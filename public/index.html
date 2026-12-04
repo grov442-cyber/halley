@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Halley · liquidation insurance for Solana traders</title>
-<meta name="description" content="Check a perp trade before you open it, insure the liquidation in one tap on a Solana prediction market, and learn afterwards whether the result was luck or skill.">
-<meta name="theme-color" content="#09090A">
+<title>Halley · liquidation odds and cover for perp traders</title>
+<meta name="description" content="Halley prices the chance your perp position gets liquidated on Jupiter or Hyperliquid, and sells cover on Solana that pays if it happens. On the web and in Telegram.">
+<meta name="theme-color" content="#111114">
 <link rel="icon" href="/favicon.svg?v=2" type="image/svg+xml" sizes="any">
 <script>(function(){var q=new URLSearchParams(location.search).get('theme');var t=q||localStorage.getItem('halley-theme')||'dark';document.documentElement.dataset.theme=t;})();</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -19,7 +19,7 @@
     <svg viewBox="0 0 20 20" aria-hidden="true"><defs><linearGradient id="lg" x1="1" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#FF6A3D"/><stop offset="1" stop-color="#FF6A3D" stop-opacity="0"/></linearGradient></defs>
       <path d="M2 4 L14.2 12.6 L12.6 14.2 Z" fill="url(#lg)"/><circle cx="14.5" cy="14.5" r="3.5" fill="#FF6A3D"/></svg>
     Halley</a>
-  <nav><a href="#check" aria-current="page">Check</a><a href="#live">Policies</a><a href="#court">Court</a><a href="#record">Track record</a></nav>
+  <nav><a href="#account" id="navAcc" class="hidden">Account</a><a href="#how">How it works</a><a href="#positions">Positions</a><a href="#telegram">Telegram</a><a href="#check">Check</a><a href="#live">Cover</a><a href="#court">Court</a><a href="#record">Track record</a></nav>
   <span class="sp"></span>
   <span class="net"><i></i>Solana devnet</span>
   <button class="theme-btn" id="theme" aria-label="Switch theme">
@@ -28,20 +28,108 @@
   </button>
   <div class="acct">
     <button class="btn btn-2" id="wallet">Connect wallet</button>
-    <div class="acct-menu hidden" id="acctMenu"><div class="who2 num" id="acctAddr"></div><div class="bal num" id="acctBal">—</div><button id="getFunds">Get test mUSDC</button><button id="copyAddr">Copy address</button><button id="logout">Disconnect</button></div>
+    <div class="acct-menu hidden" id="acctMenu"><div class="who2 num" id="acctAddr"></div><div class="bal num" id="acctBal">—</div><button id="toAcc">Your account</button><button id="getFunds">Get test mUSDC</button><button id="copyAddr">Copy address</button><button id="logout">Disconnect</button></div>
   </div>
 </div></header>
 
 <main class="wrap">
-  <div class="intro">
-    <h1 class="in-1">Know what your trade risks. <span>Insure the liquidation in one tap.</span></h1>
-    <div class="in-2">
-      <p>Before the trade, Halley prices your liquidation, stop and target from a calibrated model. While you hold, it insures the liquidation as a pm-AMM market on Solana. After, it tells you whether the result was luck or skill. We never say where price goes. We say what your risk costs.</p>
-      <div class="acts"><a class="btn btn-acc btn-lg" href="#check">Check a trade</a><a class="btn btn-2 btn-lg" href="#live">Live policies</a></div>
+  <section class="hero">
+    <div class="hero-l in-1">
+      <div class="eyebrow"><i></i>For perp traders on Jupiter and Hyperliquid</div>
+      <h1>Know the odds of your liquidation.<span>Insure it before it happens.</span></h1>
+      <p class="hero-p">Paste a wallet. In seconds you see the chance each position is liquidated in the next 4 hours, day and week, what to do about it, and what cover costs on Solana.</p>
+      <form class="hero-f" id="heroForm" autocomplete="off">
+        <input id="heroAddr" placeholder="Solana or 0x wallet address" aria-label="Wallet address" spellcheck="false">
+        <button class="btn btn-acc btn-lg" type="submit">Show the odds</button>
+      </form>
+      <div class="hero-s t3">No sign-in, nothing to sign. <a href="https://t.me/HalleyLive_bot?startapp" target="_blank" rel="noopener">Get it in Telegram</a></div>
+      <div class="hero-facts">
+        <div><b class="num">4h · 24h · 7d</b><span>liquidation odds per position</span></div>
+        <div><b class="num" id="heroCov">79%</b><span>of 80% ranges held on history</span></div>
+        <div><b class="num">1 tap</b><span>from the odds to cover</span></div>
+      </div>
     </div>
-  </div>
+    <div class="hero-r in-2" aria-label="A live position, priced now">
+      <div class="hc" id="heroCard">
+        <div class="hc-top"><span class="live"><i></i>Live</span><span class="t3" id="hcWho">A top Jupiter trader, right now</span></div>
+        <div class="hc-pos"><b id="hcCoin">SOL</b><span class="tag" id="hcSide">short</span><span class="sp"></span><span class="t3 num" id="hcSize">—</span></div>
+        <div class="hc-n"><b class="num" id="hcP">—</b><span id="hcH">chance of liquidation in 7 days</span></div>
+        <div class="hc-f"><canvas id="hcFan" aria-label="Simulated price paths for the next 7 days. Paths that reach the liquidation price end in a red dot."></canvas></div>
+        <div class="hc-sim t3" id="hcSim">Each line is one possible week. Red ones end in liquidation.</div>
+        <div class="hc-foot num" id="hcFoot"></div>
+      </div>
+    </div>
+  </section>
 
-  <div class="step in-3"><b class="num">1</b>Before the trade · check it</div>
+  <section id="account" class="acc hidden" aria-label="Your account">
+    <div class="sh"><div><h2>Your account</h2><p class="num t3" id="acAddr"></p></div>
+      <div class="ac-bal"><span class="num" id="acBal">—</span><button class="btn btn-2" id="acFunds">Get test mUSDC</button></div></div>
+    <div class="ac-grid">
+<div class="ac-main">
+      <div class="panel ac-setup hidden" id="acSetup"></div>
+      <div class="panel ac-cover">
+        <div class="ac-h"><h3>Your cover</h3><span class="t3 small num" id="acTot"></span></div>
+        <div id="acCover"></div>
+      </div>
+        <div class="panel ac-feedp"><div class="ac-h"><h3>Alert feed</h3><span class="t3 small">risk, positions, settlements</span></div><div class="ac-feed" id="acFeed"></div></div>
+      </div>
+      <div class="ac-side">
+        <div class="panel ac-watch">
+          <div class="ac-h"><h3>Watched wallets</h3><span class="t3 small" id="acWn"></span></div>
+          <div id="acWatch"></div>
+          <form class="ac-add" id="acAdd" autocomplete="off"><input id="acAddIn" placeholder="Solana or 0x address" aria-label="Wallet to watch" spellcheck="false"><button class="btn btn-2" type="submit">Watch</button></form>
+        </div>
+        <div class="panel ac-alerts">
+          <div class="ac-h"><h3>Alerts</h3><label class="sw-l"><input type="checkbox" class="sw" id="stOn"><span>On</span></label></div>
+          <div class="ac-set" id="acSet"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="how">
+    <div class="sh"><div><h2>How it works</h2><p>Halley prices one thing: the chance your liquidation price gets touched. Everything else is built on that number.</p></div></div>
+    <div class="panel how">
+      <div><div class="n num">01 · Check</div><h3>See how close you are</h3><p class="who">For anyone with an open perp</p><p>Paste a Solana or 0x address. Halley reads your positions from Jupiter Perps or Hyperliquid; nothing to connect, nothing to sign. For each one you get the chance of liquidation in 4 hours, a day and a week, and the leverage that keeps it under 5% a day.</p></div>
+      <div><div class="n num">02 · Insure</div><h3>Get paid if it happens</h3><p class="who">For traders who want to stay in the trade</p><p>Connect a Solana wallet and buy cover on your liquidation price. Each unit pays 1 mUSDC if the price touches the level before the close. Halley does not open or close your perp; the cover sits next to it.</p></div>
+      <div><div class="n num">03 · Sell cover</div><h3>Earn when it doesn't</h3><p class="who">For underwriters</p><p>Take the other side and keep the premium if the level holds. Halley shows where the crowd prices the touch above the engine, so you sell where the odds favour you. At the close it settles on the CoinGecko high or low for the whole period.</p></div>
+    </div>
+    <dl class="how-foot">
+      <div><dt>Engine</dt><dd>The Halley model, checked on history. <a href="#record">Track record</a></dd></div>
+      <div><dt>Data</dt><dd>CoinGecko prices and history, so any listed token can be priced.</dd></div>
+      <div><dt>Chain</dt><dd>Contracts and payouts on Solana devnet. Test mUSDC from the wallet menu.</dd></div>
+      <div><dt>No wallet?</dt><dd>Guest wallet makes one in your browser. Devnet only.</dd></div>
+    </dl>
+  </section>
+
+  <section id="positions" class="pos in-3">
+    <div class="step"><b class="num">1</b>Your positions · straight from the venue</div>
+    <form class="panel pos-in" id="posForm" autocomplete="off">
+      <label class="search"><svg class="icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
+        <input id="posAddr" placeholder="Solana wallet (Jupiter Perps) or 0x address (Hyperliquid)" aria-label="Wallet address" spellcheck="false"></label>
+      <button class="btn btn-acc" type="submit">Show the odds</button>
+      <div class="pos-ex t3" id="posEx">Live wallets: loading…</div>
+    </form>
+    <div id="posOut" class="pos-out"></div>
+  </section>
+
+  <section id="telegram" class="tgx">
+    <div class="tgx-copy">
+      <div class="step"><b class="num">2</b>Halley in Telegram</div>
+      <h2>The odds follow you. The chart doesn't have to.</h2>
+      <p class="tgx-lead">Halley is also a Telegram app. Add up to five wallets and it tells you, in the chat, the moment the odds of a liquidation change. You open the app, see the plan, and act before the venue does.</p>
+      <p class="tgx-who">For traders who hold leverage for hours or days and can't watch the chart, and for underwriters who sell cover where the crowd overpays.</p>
+      <ul class="tgx-list">
+        <li><b>Positions</b><span>Live odds for every open position on Jupiter Perps and Hyperliquid, with a plan.</span></li>
+        <li><b>Signals</b><span>You pick the horizon, the thresholds, how often to check and your quiet hours.</span></li>
+        <li><b>Cover</b><span>Buy or sell policies with a devnet wallet that lives on your phone. No extension needed.</span></li>
+      </ul>
+      <div class="acts"><a class="btn btn-acc btn-lg" href="https://t.me/HalleyLive_bot?startapp" target="_blank" rel="noopener"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M21.4 4.2 2.9 11.3c-1.3.5-1.2 1.2-.2 1.5l4.7 1.5 1.8 5.6c.2.7.4.9.9.9.4 0 .6-.2.9-.4l2.3-2.2 4.7 3.5c.9.5 1.5.2 1.7-.8l3.1-14.6c.3-1.3-.5-1.8-1.4-1.4ZM9.2 14.1l9-5.7c.4-.3.8-.1.5.2l-7.4 6.7-.3 3.2-1.8-4.4Z"/></svg>Open @HalleyLive_bot</a><span class="t3 tgx-note">Free. English only for now. Solana devnet, test funds.</span></div>
+    </div>
+    <div class="tgx-phone"><div class="tgx-frame"><div class="tgx-screen" id="tgxScreen"><iframe class="tgx-app" id="tgxApp" title="Halley Telegram app, live" loading="lazy" data-src="/tg/?embed=1"></iframe></div></div></div>
+  </section>
+
+  <div class="step in-3"><b class="num">3</b>No position yet · check the trade first</div>
   <div class="panel ck in-3" id="check">
     <form class="ck-form" id="ckForm" autocomplete="off">
       <label class="search ck-asset"><svg class="icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
@@ -55,7 +143,7 @@
         <label class="amt"><span>Stop</span><input id="ckStop" type="number" step="any" inputmode="decimal" placeholder="—"></label>
         <label class="amt"><span>Target</span><input id="ckTarget" type="number" step="any" inputmode="decimal" placeholder="—"></label>
       </div>
-      <small class="t3" id="ckNote">Prices from CoinGecko. Risk from the Halley engine; for tokens outside its list the engine runs an open model on CoinGecko history.</small>
+      <small class="t3" id="ckNote">Prices from CoinGecko. Odds from the Halley engine. Tokens outside its list are priced from their CoinGecko history.</small>
     </form>
     <div class="ck-out" id="ckOut">
       <div class="ck-head"><span class="t3" id="ckWho">—</span><span class="t3 num" id="ckWhen"></span></div>
@@ -83,15 +171,15 @@
 
 
   <div class="strip">
-    <div><b class="num" id="stripCov">—</b><span id="stripCovL">of 7-day ranges held on history, target 80%</span></div>
-    <div><b>101 coins + long tail</b><span>engine coins, and any Solana token through CoinGecko onchain data</span></div>
-    <div><b>1 tap</b><span>to insure a liquidation on pm-AMM</span></div>
-    <div><b>Blink</b><span>buy or sell cover from X, Telegram or Discord</span></div>
+    <div><b class="num" id="stripCov">—</b><span id="stripCovL">of 7-day ranges held on history. The target is 80%.</span></div>
+    <div><b>2 venues</b><span>Jupiter Perps and Hyperliquid, read without keys</span></div>
+    <div><b>101 coins + long tail</b><span>plus any Solana token with a pool over $100K</span></div>
+    <div><b>1 tap</b><span>from the odds to a policy on pm-AMM</span></div>
   </div>
 
   <section id="live">
-    <div class="step"><b class="num">2</b>While you hold · insure it</div>
-    <div class="sh"><div><h2>Policies and markets</h2><p>Each policy is a pm-AMM market opened at the engine's chance of touch. YES pays 1 mUSDC if the price touches the level before the close, settled on the CoinGecko low or high over the period. The small number next to the crowd price is how far traders have moved from the engine.</p></div>
+    <div class="step"><b class="num">4</b>Cover · buy it or sell it</div>
+    <div class="sh"><div><h2>Policies on the market</h2><p>Every policy is a market on pm-AMM. YES pays 1 mUSDC if the price touches the level before the close. Halley opens it at the engine's price and settles it on the CoinGecko low or high for the period. The small number next to the crowd price shows how far traders have moved it.</p></div>
       <div class="seg" id="liveTab" role="group" aria-label="Markets filter"><span class="pill"></span><button data-d="live" aria-pressed="true">Live</button><button data-d="mine" aria-pressed="false">Mine</button><button data-d="settled" aria-pressed="false">Settled</button></div></div>
     <div class="panel tbl">
       <table>
@@ -101,8 +189,18 @@
     </div>
   </section>
 
+  <section id="sell">
+    <div class="sh"><div><h2>Sell cover</h2><p>Buying NO is selling cover: you keep the premium unless the level is touched. Halley re-prices every live market against the current price and checks whether the level was already hit. Where the crowd pays more than the engine, the expected return is positive. It is an average over many policies, after the 2% fee, not a promise on one.</p></div></div>
+    <div class="panel tbl">
+      <table>
+        <thead><tr><th>Policy or market</th><th class="r">Crowd YES</th><th class="r">Engine now</th><th class="r">Side</th><th class="r">Expected return</th><th class="r hide-m">Closes</th></tr></thead>
+        <tbody id="sellRows"><tr><td colspan="6" class="t3">Loading…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
   <section id="levels">
-    <div class="sh"><div><h2>Price any level</h2><p>No position to insure? Ask whether any Solana token will be above or below a level by a date. Halley prices it from the engine or from onchain history, and opens the market at that price. Drag the level on the chart.</p></div></div>
+    <div class="sh"><div><h2>Price any level</h2><p>Ask whether any Solana token ends above or below a price on a date. Halley prices it and opens the market at that price. Drag the level on the chart.</p></div></div>
   <div class="panel inst" id="inst">
     <div class="inst-bar">
       <label class="search"><svg class="icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
@@ -148,8 +246,8 @@
   </section>
 
   <section id="court">
-    <div class="step"><b class="num">3</b>After · judge it</div>
-    <div class="sh"><div><h2>Court: luck or skill</h2><p>Your bets on Halley markets, judged by the engine: return per dollar with a 95% interval against the price you paid, and whether you only ever bet one way. A run of wins is not skill until the interval says so.</p></div>
+    <div class="step"><b class="num">5</b>After · luck or skill</div>
+    <div class="sh"><div><h2>Court</h2><p>Halley judges your settled bets against the prices you paid. A winning streak is not skill until the 95% interval stays above zero, and bets that only ever went one way are called out.</p></div>
       <div class="seg" id="courtTab" role="group" aria-label="Whose bets"><span class="pill"></span><button data-d="mine" aria-pressed="true">Mine</button><button data-d="all" aria-pressed="false">Everyone</button></div></div>
     <div class="panel court">
       <div class="court-v"><div class="k">Verdict</div><div class="v big" id="crV">—</div><p class="t3" id="crWhy">Connect a wallet and settle a few bets to get a verdict.</p></div>
@@ -158,26 +256,16 @@
     </div>
   </section>
 
-  <section id="how">
-    <div class="sh"><div><h2>How it works</h2><p>Three steps, every number visible before you sign.</p></div></div>
-    <div class="panel how">
-      <div><div class="n num">01</div><h3>Check</h3><p>The Halley engine spreads the price to your date from a calibrated distribution and returns the liquidation price, the chance it gets touched, and the leverage that keeps that chance under 5%. Tokens it does not cover use an open model on CoinGecko onchain history.</p><svg id="m1" viewBox="0 0 320 120" preserveAspectRatio="none"></svg></div>
-      <div><div class="n num">02</div><h3>Insure</h3><p>One tap opens a pm-AMM market at that chance. Your cover is YES: 1 mUSDC per unit if the liquidation price is touched. Anyone can take the other side, on the site or from a Blink. Pools under $100K are not insured.</p><svg id="m2" viewBox="0 0 320 120" preserveAspectRatio="none"></svg></div>
-      <div><div class="n num">03</div><h3>Settle and judge</h3><p>At the close Halley reads the CoinGecko low (for a long) or high (for a short) over the period and settles on chain. Winners claim. The court then splits your results into luck and skill.</p><svg id="m3" viewBox="0 0 320 120" preserveAspectRatio="none"></svg></div>
-    </div>
-  </section>
 
   <section id="record">
-    <div class="sh"><div><h2>Track record</h2><p>Every price we set is checked against what happened. Ranges are tested walking forward through history without looking ahead, and every settled policy and market is listed below with what we priced. An honest 80% range holds about 80% of the time.</p></div></div>
-    <div class="rec">
-      <div class="panel cov"><div class="k" id="c1k">7-day ranges</div><div class="v num" id="c1v">—</div><div class="scale"><i id="c1b"></i><b></b></div><div class="scale-l num"><span>0</span><span>target 80</span><span>100</span></div></div>
-      <div class="panel cov"><div class="k" id="c2k">1-day ranges</div><div class="v num" id="c2v">—</div><div class="scale"><i id="c2b"></i><b></b></div><div class="scale-l num"><span>0</span><span>target 80</span><span>100</span></div></div>
-      <div class="panel ledger" id="ledger"><div class="empty"><span>Settled policies and markets appear here with what we priced and what happened. None yet.</span></div></div>
-    </div>
+    <div class="sh"><div><h2>Track record</h2><p>Every chance Halley gives is a claim you can check. We log it, wait until its term ends and compare it with what the price did. If we say 10%, about one level in ten should get touched.</p></div>
+      <div class="seg" id="qaTab" role="group" aria-label="Test"><span class="pill"></span><button data-d="fwd" aria-pressed="true">Live test</button><button data-d="back" aria-pressed="false">On history</button></div></div>
+    <div class="panel qa" id="qa"><div class="qa-wait t3">Loading the checks…</div></div>
+    <div class="panel ledger" id="ledger"><div class="empty"><span>Settled policies and markets appear here with what we priced and what happened. None yet.</span></div></div>
   </section>
 </main>
 
-<footer><div class="wrap"><span>Halley</span><span>Solana devnet · test funds only</span><span class="sp"></span><span>Data by CoinGecko</span><span>Markets on pm-AMM</span><span>Not investment advice</span></div></footer>
+<footer><div class="wrap"><span>Halley</span><a href="https://t.me/HalleyLive_bot?startapp" target="_blank" rel="noopener">Telegram app</a><span>Solana devnet · test funds only</span><span class="sp"></span><span>Data by CoinGecko</span><span>Markets on pm-AMM</span><span>Not investment advice</span></div></footer>
 
 <div class="scrim" id="scrim" aria-hidden="true">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt">

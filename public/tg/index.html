@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Halley</title>
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="/tg/icon-192.png">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500&family=Geist+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="/tg/app.css?v=__V__">
+</head>
+<body>
+<div id="welcome" class="welcome hidden">
+  <div class="hero" aria-hidden="true">
+    <svg viewBox="0 0 240 200">
+      <defs>
+        
+        
+        
+        
+        <path id="op" d="M 34 100 A 86 54 0 1 1 206 100 A 86 54 0 1 1 34 100 Z"/>
+      </defs>
+      <circle class="star" cx="22" cy="30" r="1.4"/><circle class="star" cx="210" cy="24" r="1.2" style="animation-delay:.8s"/><circle class="star" cx="190" cy="176" r="1.5" style="animation-delay:1.6s"/><circle class="star" cx="40" cy="170" r="1.1" style="animation-delay:2.2s"/><circle class="star" cx="120" cy="12" r="1" style="animation-delay:1.1s"/>
+      <use href="#op" class="orbit" transform="rotate(-18 120 100)"/>
+      <circle cx="120" cy="100" r="16" fill="currentColor" opacity=".06"/><circle class="sun" cx="120" cy="100" r="6"/>
+      <g transform="rotate(-18 120 100)">
+        <g>
+          <animateMotion dur="7s" repeatCount="indefinite" rotate="auto" keyPoints="0;1" keyTimes="0;1" calcMode="spline" keySplines=".45 0 .55 1"><mpath href="#op"/></animateMotion>
+          <circle r="22" fill="#FF6A3D" opacity=".14"/>
+          <path d="M -70 -2 L 0 -8 L 0 8 L -70 2 Z" fill="#FF6A3D" opacity=".35"/>
+          <circle r="11" fill="#FF6A3D"/>
+        </g>
+      </g>
+    </svg>
+  </div>
+  <h1>Welcome to <span>Halley</span></h1>
+  <p>Paste a perp wallet. Halley reads its positions on Jupiter Perps and Hyperliquid, prices the chance of liquidation, and insures it in one tap on Solana.</p>
+  <div class="feats">
+    <div class="feat"><i><svg viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></i><div><b>Positions</b><span>Chance of liquidation in 4 hours, a day and a week, with a plan</span></div></div>
+    <div class="feat"><i><svg viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0-6 6v4l-2 3h16l-2-3V9a6 6 0 0 0-6-6ZM10 19a2 2 0 0 0 4 0"/></svg></i><div><b>Signals</b><span>Right here in Telegram when the risk climbs, set up your way</span></div></div>
+    <div class="feat"><i><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3Z"/><path d="m9 12 2 2 4-4"/></svg></i><div><b>Cover</b><span>Buy or sell liquidation cover on pm-AMM, devnet test funds</span></div></div>
+  </div>
+  <button class="btn acc big" id="wGo">Get started<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+  <small class="t3">Not investment advice. We never say where price goes; we price the risk.</small>
+</div>
+
+<main>
+  <!-- positions -->
+  <section class="scr on" id="s-pos">
+    <div class="topbar"><div><b>Halley</b><span class="t3">Liquidation risk, priced</span></div><a class="site" id="siteLink" href="https://halley.live" target="_blank" rel="noopener">halley.live<svg viewBox="0 0 24 24"><path d="M7 17 17 7M8 7h9v9"/></svg></a></div>
+    <div class="wl" id="wallets"></div>
+    <form class="add hidden" id="addForm" autocomplete="off">
+      <input id="addIn" placeholder="Solana or 0x wallet address" spellcheck="false" aria-label="Wallet address">
+      <button class="btn acc" type="submit">Watch</button>
+    </form>
+    <div class="ex t3" id="examples"></div>
+    <div id="posOut"></div>
+  </section>
+
+  <!-- check a trade -->
+  <section class="scr" id="s-check">
+    <h2>Check a trade</h2>
+    <p class="t3 lead">Before you open it: chance the liquidation is touched, and the leverage that keeps it under 5%.</p>
+    <div class="card form">
+      <label class="fld"><span>Asset</span><input id="ckQ" value="SOL" spellcheck="false" autocomplete="off"></label>
+      <div class="dd hidden" id="ckDd"></div>
+      <div class="row"><span>Side</span><div class="seg" id="ckSide"><button data-v="long" class="on">Long</button><button data-v="short">Short</button></div></div>
+      <div class="row"><span>Leverage <b class="num" id="ckLevV">10×</b></span><input type="range" id="ckLev" min="1" max="50" step="0.5" value="10"></div>
+      <div class="row"><span>Hold for</span><div class="seg" id="ckDays"><button data-v="1">1d</button><button data-v="3">3d</button><button data-v="7" class="on">7d</button><button data-v="14">14d</button></div></div>
+    </div>
+    <div class="card" id="ckOut"><div class="t3 pad">Pricing…</div></div>
+  </section>
+
+  <!-- markets -->
+  <section class="scr" id="s-mk">
+    <div class="seg wide" id="mkTab"><button data-v="live" class="on">Live</button><button data-v="sell">Sell cover</button><button data-v="court">My bets</button></div>
+    <p class="t3 lead" id="mkLead"></p>
+    <div id="mkOut"></div>
+  </section>
+
+  <!-- settings -->
+  <section class="scr" id="s-set">
+    <h2>Signals</h2>
+    <p class="t3 lead" id="setNote">Alerts arrive in this chat when a watched wallet's risk changes.</p>
+    <div class="card list">
+      <label class="it"><span>Alerts<small>Send signals for watched wallets</small></span><input type="checkbox" class="sw" id="stAlerts"></label>
+      <div class="it col"><span>Horizon<small>Which chance of liquidation to watch</small></span><div class="seg" id="stHz"><button data-v="4">4 hours</button><button data-v="24">24 hours</button><button data-v="168">7 days</button></div></div>
+      <div class="it col"><span>Thresholds<small>Alert when the chance crosses any of these</small></span><div class="chips" id="stTh"></div></div>
+      <label class="it"><span>Risk back down<small>Alert when it falls under the lowest threshold</small></span><input type="checkbox" class="sw" id="stDown"></label>
+      <label class="it"><span>Opened and closed<small>New positions, closes and liquidations</small></span><input type="checkbox" class="sw" id="stOC"></label>
+      <div class="it col"><span>Check every</span><div class="seg" id="stEvery"><button data-v="5">5 min</button><button data-v="10">10 min</button><button data-v="30">30 min</button><button data-v="60">1 hour</button></div></div>
+      <label class="it"><span>Quiet hours<small>No signals at night, your local time</small></span><input type="checkbox" class="sw" id="stQuiet"></label>
+      <div class="it hidden" id="stQuietT"><span>From <select id="stQf"></select> to <select id="stQt"></select></span></div>
+    </div>
+    <button class="btn ghost full" id="stTest">Send a test signal</button>
+
+    <h2>Trading wallet</h2>
+    <p class="t3 lead">Cover is bought with a guest wallet kept on this device. Solana devnet, test funds only.</p>
+    <div class="card list">
+      <div class="it"><span>Address</span><b class="num" id="gwAddr">—</b></div>
+      <div class="it"><span>Balance</span><b class="num" id="gwBal">—</b></div>
+    </div>
+    <button class="btn ghost full" id="gwFund">Get test mUSDC</button>
+
+    <h2>About</h2>
+    <div class="card list">
+      <div class="it"><span>Probabilities</span><b>Halley engine</b></div>
+      <div class="it"><span>Prices</span><b>Venue mark and CoinGecko</b></div>
+      <div class="it"><span>Markets</span><b>pm-AMM on Solana devnet</b></div>
+      <a class="it" href="https://halley.live" target="_blank" rel="noopener"><span>Website</span><b>halley.live</b></a>
+    </div>
+    <p class="t3 small">Each probability shows how honest the model has been on history. Settlement uses the CoinGecko low or high over the period; the venue may liquidate on its own price. Not investment advice.</p>
+  </section>
+</main>
+
+<nav class="tabs" id="tabs">
+  <div class="tb-bub" id="tbBub"><span id="tbIcon"></span></div>
+  <div class="tb-row"><button data-s="s-pos" class="on" aria-label="Positions"><svg viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg><small>Positions</small></button><button data-s="s-check" aria-label="Check"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg><small>Check</small></button><button data-s="s-mk" aria-label="Markets"><svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7"/></svg><small>Markets</small></button><button data-s="s-set" aria-label="Signals"><svg viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0-6 6v4l-2 3h16l-2-3V9a6 6 0 0 0-6-6ZM10 19a2 2 0 0 0 4 0"/></svg><small>Signals</small></button></div>
+</nav>
+
+<div class="sheet" id="sheet" aria-hidden="true"><div class="sh-body" id="shBody"></div></div>
+<div class="toast" id="toast"></div>
+<script src="/tg/app.js?v=__V__" type="module"></script>
+</body>
+</html>

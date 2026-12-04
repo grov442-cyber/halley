@@ -1,5 +1,6 @@
 // Halley front. Talks only to our own /api. No keys, no third-party data calls from the browser.
 const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
 const NS = 'http://www.w3.org/2000/svg';
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
@@ -28,7 +29,7 @@ const errText = e => ERR[e.code] || 'Something went wrong. Try again.';
 $('#theme').addEventListener('click', () => {
   const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
   document.documentElement.dataset.theme = t; localStorage.setItem('halley-theme', t);
-  document.querySelector('meta[name=theme-color]').content = t === 'dark' ? '#09090A' : '#F2F2EF';
+  document.querySelector('meta[name=theme-color]').content = t === 'dark' ? '#111114' : '#F2F2EF';
 });
 
 /* ---------------- state ---------------- */
@@ -115,11 +116,11 @@ function showTip(m, p) {
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 /* ---------------- selected question ---------------- */
-function pickBoard(m) {
+function pickBoard(m, quiet) {
   S.token = { mint: m.mint, symbol: m.symbol, name: m.name, price: m.price };
   S.dir = m.dir; S.strike = m.strike; S.days = m.days; setDaysNearest(m.days);
   loadOdds(true);
-  if (innerWidth < 1080) $('#side').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  if (!quiet && innerWidth < 1080) $('#side').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
 }
 function setDaysNearest(d) { setDays([1, 3, 7, 14].includes(d) ? d : -1); }
 
@@ -134,7 +135,7 @@ async function loadOdds(animateOrbit) {
     if (my !== oddsSeq) return;
     S.odds = o; S.token = { ...S.token, ...o.token };
     renderSide(); drawTail(); drawOrbit(animateOrbit); renderRecord(); minis();
-    history.replaceState(null, '', `?mint=${S.token.mint}&strike=${S.strike}&days=${S.days}&dir=${S.dir}`);
+    if (new URLSearchParams(location.search).get('mint')) history.replaceState(null, '', `?mint=${S.token.mint}&strike=${S.strike}&days=${S.days}&dir=${S.dir}`);
   } catch (e) {
     if (my !== oddsSeq) return;
     $('#qtxt').textContent = errText(e);
@@ -234,17 +235,14 @@ async function loadBoard() {
 /* ---------------- track record (live from the selected token) ---------------- */
 const covCache = {};
 async function renderRecord() {
-  const t = S.token; if (!t) return;
-  const get = async d => covCache[t.mint + d] ??= api(`/api/odds?mint=${t.mint}&strike=${t.price}&days=${d}`).then(o => o.calibration).catch(() => null);
-  const [c7, c1] = await Promise.all([get(7), get(1)]);
-  const put = (c, k, v, bar, label) => { $(k).textContent = `${label} · ${t.symbol} walk-forward`; if (c?.coverage80 != null) { $(v).innerHTML = `${pct(c.coverage80)}<small>of ${c.n} held</small>`; $(bar).style.width = (c.coverage80 * 100) + '%'; } else { $(v).textContent = '—'; $(bar).style.width = 0; } };
-  put(c7, '#c1k', '#c1v', '#c1b', '7-day ranges'); put(c1, '#c2k', '#c2v', '#c2b', '1-day ranges');
+  const t = S.token; if (!t || !$('#stripCov')) return;
+  const c7 = await (covCache[t.mint + 7] ??= api(`/api/odds?mint=${t.mint}&strike=${t.price}&days=7`).then(o => o.calibration).catch(() => null));
   if (c7?.coverage80 != null) { $('#stripCov').textContent = pct(c7.coverage80); $('#stripCovL').textContent = `of ${c7.n} 7-day ${t.symbol} ranges held, target 80%`; }
 }
 
 /* ---------------- mini charts ---------------- */
 function minis() {
-  const h = S.odds?.history; if (!h?.length) return;
+  const h = S.odds?.history; if (!h?.length || !$('#m1')) return;
   const mn = Math.min(...h), mx = Math.max(...h);
   $('#m1').innerHTML = `<line class="ml" x1="0" x2="320" y1="119" y2="119"/><path class="m1" d="M${h.map((x, i) => (i / (h.length - 1) * 320).toFixed(1) + ',' + (108 - (x - mn) / ((mx - mn) || 1) * 92).toFixed(1)).join('L')}"/>`;
   let up = [], dn = []; for (let i = 0; i <= 40; i++) { const x = i / 40 * 300, w2 = Math.sqrt(i / 40) * 46; up.push(x.toFixed(1) + ',' + (60 - w2).toFixed(1)); dn.unshift(x.toFixed(1) + ',' + (60 + w2).toFixed(1)); }
@@ -338,7 +336,7 @@ function setMe(address) {
   $('#wallet').textContent = address ? short(address) : 'Connect wallet';
   $('#wallet').classList.toggle('num', Boolean(address));
   $('#acctAddr').textContent = address || '';
-  updateOpenBtn(); if (address) refreshBal(); loadLive(); loadCourt();
+  updateOpenBtn(); if (address) refreshBal(); loadLive(); loadCourt(); loadAccount();
 }
 $('#wallet').addEventListener('click', ev => { ev.stopPropagation(); if (!S.me) return openModal(); $('#acctMenu').classList.toggle('hidden'); });
 document.addEventListener('click', () => $('#acctMenu').classList.add('hidden'));
@@ -368,7 +366,7 @@ async function boot() {
     try { const t = await api('/api/token?mint=' + encodeURIComponent(want)); S.token = t; S.strike = Number(params.get('strike')) || null; S.days = Math.min(30, Math.max(1, Number(params.get('days')) || 7)); S.dir = params.get('dir') === 'below' ? 'below' : 'above'; setDaysNearest(S.days); return loadOdds(true); } catch {}
   }
   const first = board.find(m => m.mint === SOL_MINT) ?? board[0];
-  if (first) pickBoard(first);
+  if (first) pickBoard(first, true);
 }
 boot();
 let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { drawOrbit(false); drawTail(); }, 120); });
@@ -524,7 +522,7 @@ async function trade(action) {
     btn.textContent = 'Sending…';
     const r = await signAndSend(prep);
     toast(action === 'claim' ? 'Winnings claimed' : 'Done. Position updated');
-    await refreshBal(); MV = await api('/api/market?pda=' + MV.pda); renderMV(); loadLive();
+    await refreshBal(); MV = await api('/api/market?pda=' + MV.pda); renderMV(); loadLive(); loadAccount();
     const q = $('#mkQuote'); if (q) q.innerHTML = `<a href="https://solscan.io/tx/${r.signature}?cluster=devnet" target="_blank" rel="noopener">View transaction</a>`;
   } catch (e) {
     const msg = e.code === 'no_signer' ? 'Reconnect your wallet to sign.' : /reject/i.test(e.message) ? 'Rejected in the wallet.' : mErr(e);
@@ -687,3 +685,422 @@ async function loadCourt() {
     document.querySelectorAll('#crBets tr[data-pda]').forEach(t => t.addEventListener('click', () => openMarketView(t.dataset.pda)));
   } catch (e) { $('#crV').textContent = '—'; $('#crWhy').textContent = mErr(e); }
 }
+
+/* ================= positions: read a wallet on Jupiter Perps / Hyperliquid, risk card and plan per position ================= */
+const POS = { res: null, pick: {}, bot: null };
+api('/api/bot').then(r => { POS.bot = r.telegram; if (POS.res) renderPositions(); }).catch(() => {});
+const hrsText = h => h < 24 ? h + 'h' : h === 24 ? '24h' : (h / 24) + 'd';
+const sgnUsd = v => (v >= 0 ? '+' : '−') + fmtUsd(Math.abs(v));
+const POSERR = { bad_address: 'That is not a Solana or 0x address.', venue_unavailable: 'The venue did not answer. Try again in a minute.', bad_hours: 'Pick a term.', bad_level: 'Liquidation is too far from the price to price as a policy.' };
+async function loadPositions(addr) {
+  addr = addr.trim(); if (!addr) return;
+  $('#posAddr').value = addr; history.replaceState(null, '', '?w=' + encodeURIComponent(addr) + '#positions');
+  $('#posOut').innerHTML = '<div class="panel pos-msg t3">Reading positions and pricing each one…</div>';
+  try { POS.res = await api('/api/positions?address=' + encodeURIComponent(addr)); POS.pick = {}; renderPositions(); }
+  catch (e) { $('#posOut').innerHTML = `<div class="panel pos-msg">${esc(POSERR[e.code] || mErr(e))}</div>`; }
+}
+function renderPositions() {
+  const r = POS.res, venue = r.venues.map(v => v === 'jupiter' ? 'Jupiter Perps' : 'Hyperliquid').join(', ');
+  if (!r.positions.length) { $('#posOut').innerHTML = `<div class="panel pos-msg">No open positions on ${esc(venue)} for this wallet. <span class="t3">No position yet? Check a trade below before you open it.</span></div>`; return; }
+  const tgl = POS.bot ? ` · <a class="lnk" target="_blank" rel="noopener" href="https://t.me/${encodeURIComponent(POS.bot)}?start=${encodeURIComponent(r.address)}">Watch on Telegram: alerts when the risk climbs</a>` : '';
+  $('#posOut').innerHTML = `<div class="t3 pos-src">${r.positions.length} open on ${esc(venue)} · read ${new Date(r.at).toUTCString().slice(17, 22)} UTC · liquidation prices are the venue's own${tgl}</div>` + r.positions.map(posCard).join('');
+  document.querySelectorAll('.pc [data-h]').forEach(b => b.addEventListener('click', () => { POS.pick[b.dataset.i] = +b.dataset.h; renderPositions(); }));
+  document.querySelectorAll('.pc .pc-buy').forEach(b => b.addEventListener('click', () => insurePosition(+b.dataset.i, b)));
+}
+const defTerm = p => (p.policies.find(x => x.fair != null && x.fair >= .01) ?? { hours: 24 }).hours;
+function posCard(p, i) {
+  const head = `<div class="pc-h"><b>${esc(p.coin)}</b><span class="tag ${p.side === 'long' ? 'st-yes' : 'st-no'}">${p.side} ${p.leverage ? (+p.leverage).toFixed(1) + '×' : ''}</span>
+    <span class="t3">${p.venue === 'jupiter' ? 'Jupiter Perps' : 'Hyperliquid'}${p.marginType ? ' · ' + esc(p.marginType) : ''}</span><span class="sp"></span>
+    <span class="t3 num">size ${fmtUsd(p.sizeUsd)} · margin ${fmtUsd(p.collateralUsd)}${Number.isFinite(p.unrealizedPnl) ? ` · <span class="${p.unrealizedPnl >= 0 ? 'st-yes' : 'st-no'}">${sgnUsd(p.unrealizedPnl)}</span>` : ''}</span></div>`;
+  if (!p.covered) return `<div class="panel pc">${head}<p class="t3 pc-pad">Halley does not price ${esc(p.coin)} yet: it is outside the engine list and the top-300 coins.</p></div>`;
+  const L = p.liquidation;
+  if (!L) return `<div class="panel pc">${head}<p class="t3 pc-pad">No liquidation price from the venue (fully collateralised or cross margin with room).</p></div>`;
+  if (L.note) return `<div class="panel pc">${head}<p class="pc-pad st-no">At or past the liquidation price ${fmtPx(L.price)}.</p></div>`;
+  const touch = L.touch.map((t, k) => `<div class="pc-t"><span class="k">next ${hrsText(L.horizons[k])}</span><b class="num">${t == null ? 'far' : pctS(t)}</b><i style="--w:${Math.min(100, (t ?? 0) * 100)}%"></i></div>`).join('');
+  const pl = p.plan;
+  const plan = pl.safe ? `<div class="pc-plan ok"><b>Within the limit.</b> The chance of liquidation in the next day is under ${pct(pl.maxRisk, 0)}. Up to ${pl.safeLeverage ?? '—'}× would still be.</div>`
+    : `<div class="pc-plan"><b>Over the ${pct(pl.maxRisk, 0)} day limit.</b> To get under it: ${[
+      pl.addCollateralUsd ? `add <b class="num">${fmtUsd(pl.addCollateralUsd)}</b> of margin` : null,
+      pl.cutSizeToUsd != null ? `or cut size to <b class="num">${fmtUsd(pl.cutSizeToUsd)}</b> (${pl.safeLeverage ?? 1}×)` : null,
+      'or insure the liquidation below'].filter(Boolean).join(', ')}.</div>`;
+  const h = POS.pick[i] ?? defTerm(p), pol = p.policies.find(x => x.hours === h);
+  const terms = p.policies.map(x => `<button type="button" data-i="${i}" data-h="${x.hours}" aria-pressed="${x.hours === h}">${hrsText(x.hours)}<small class="num">${x.fair == null ? 'far' : pctS(x.fair)}</small></button>`).join('');
+  const ins = pol ? `<div class="pc-ins"><div><b>Insure the liquidation</b>
+      <p class="t3">Pays if ${esc(p.coin)} touches ${fmtPx(L.price)} in the next ${hrsText(h)}. Covering your full ${fmtUsd(pol.payoutUsdc)} margin costs about <b class="num">${pol.costUsdc != null ? fmtUsd(pol.costUsdc) : '—'}</b> (${pol.fair == null ? 'the level is beyond the model range' : pctS(pol.fair) + ' chance + 2% fee'}). On devnet you buy test cover in mUSDC.</p></div>
+      <div class="pc-terms" role="group" aria-label="Policy term">${terms}</div>
+      <label class="amt"><span>Cover</span><input id="pcCov${i}" type="number" min="1" max="50" step="1" value="20" inputmode="decimal"><span class="t3">mUSDC</span></label>
+      <button class="btn btn-acc pc-buy" data-i="${i}" type="button" ${pol.fair == null || pol.fair < .01 ? 'disabled' : ''}>${pol.fair == null ? 'Too far to price' : pol.fair < .01 ? 'Under 1%: not worth it' : 'Insure ' + hrsText(h)}</button></div>` : '';
+  return `<div class="panel pc">${head}
+    <div class="pc-m"><div><span class="k">Mark</span><b class="num">${fmtPx(p.mark)}</b></div><div><span class="k">Liquidation</span><b class="num">${fmtPx(L.price)}</b><small class="t3 num">${(L.distance * 100).toFixed(1)}% away</small></div>
+      <div><span class="k">Model</span><b>${p.model === 'engine' ? 'Halley engine' : 'open model'}</b><small class="t3 num">${L.calibration?.coverage80 != null ? `80% ranges held ${pct(L.calibration.coverage80)}` : 'CoinGecko history'}</small></div></div>
+    <div class="pc-ts">${touch}</div>${plan}${ins}</div>`;
+}
+async function insurePosition(i, b) {
+  const p = POS.res.positions[i], h = POS.pick[i] ?? defTerm(p), pol = p.policies.find(x => x.hours === h);
+  if (!S.me) return openModal();
+  const cover = Math.max(1, Math.min(50, +$('#pcCov' + i).value || 0));
+  b.disabled = true; b.textContent = 'Opening policy…';
+  try {
+    const m = await api('/api/insure', { method: 'POST', body: JSON.stringify({ asset: p.asset, barrier: p.liquidation.price, hours: h, mark: p.mark,
+      position: { venue: p.venue, side: p.side, leverage: p.leverage, entry: p.entry, sizeUsd: p.sizeUsd } }) });
+    loadLive(); await openMarketView(m.pda, m);
+    const amt = $('#mkAmt'); if (amt) { amt.value = Math.max(1, Math.ceil(cover * Math.max(.01, pol.fair) / .98 * 1.05 * 100) / 100).toFixed(2); await trade('buyYes'); }
+  } catch (e) { toast(POSERR[e.code] || ckErr(e)); }
+  finally { b.disabled = false; b.textContent = 'Insure ' + hrsText(h); }
+}
+$('#posForm').addEventListener('submit', ev => { ev.preventDefault(); loadPositions($('#posAddr').value); });
+(async () => {
+  try {
+    const { wallets } = await api('/api/positions/examples');
+    $('#posEx').innerHTML = wallets.length ? 'Try a live wallet, this week\'s top Jupiter traders: ' + wallets.map(w => `<button type="button" class="lnk num" data-a="${esc(w.address)}">${esc(short(w.address))} · ${esc(w.coin)}</button>`).join(' ') : '';
+    $('#posEx').querySelectorAll('[data-a]').forEach(x => x.addEventListener('click', () => loadPositions(x.dataset.a)));
+  } catch { $('#posEx').textContent = ''; }
+  const w = params.get('w'); if (w) loadPositions(w);
+})();
+
+/* ================= sell cover: crowd against the engine now, on every live market ================= */
+const WHY = { touched: 'already touched', far: 'too far to price', closing: 'closing', engine: 'engine off' };
+async function loadSell() {
+  try {
+    const r = await api('/api/underwrite');
+    $('#sellRows').innerHTML = r.markets.length ? r.markets.map(m => {
+      const ev = m.ev, good = ev != null && ev > 0;
+      const side = m.side == null ? '—' : m.side === 'no' ? 'Sell cover (NO)' : 'Buy YES';
+      return `<tr data-pda="${m.pda}" data-side="${m.side ?? ''}"><td><div class="tk"><span class="av" style="background:${colorOf(m.symbol)}">${esc(m.symbol.replace('$', '').slice(0, 3).toUpperCase())}</span><span>${m.kind === 'touch' ? '<span class="tag pol">policy</span> ' : ''}${esc(m.question)}</span></div></td>
+        <td class="r num">${pct(m.crowd)}</td><td class="r num">${m.fairNow != null ? pctS(m.fairNow) : `<span class="t3">${esc(WHY[m.why] || '—')}</span>`}</td>
+        <td class="r">${m.fairNow != null && m.fairNow < 1 ? side : '—'}</td>
+        <td class="r num ${good ? 'st-yes' : 't3'}">${ev == null || m.fairNow >= 1 ? '—' : (ev >= 0 ? '+' : '−') + Math.abs(ev * 100).toFixed(1) + '%'}</td>
+        <td class="r num hide-m">${left(m.endAt)}</td></tr>`;
+    }).join('') : '<tr><td colspan="6" class="t3">No live policies to underwrite right now.</td></tr>';
+    document.querySelectorAll('#sellRows tr[data-pda]').forEach(t => t.addEventListener('click', () => openMarketView(t.dataset.pda)));
+  } catch (e) { $('#sellRows').innerHTML = `<tr><td colspan="6" class="t3">${esc(mErr(e))}</td></tr>`; }
+}
+loadSell();
+setInterval(() => { if (!document.hidden) loadSell(); }, 60e3);
+
+
+/* The hero object: a fan of possible weeks. Each line is one simulated 7-day price path from the mark;
+   a path that reaches the liquidation price stops there with a red dot. The share of red lines is the odds. */
+const FAN = (() => {
+  const cv = $('#hcFan'); if (!cv) return null;
+  const ctx = cv.getContext('2d');
+  let W = 0, H = 0, dpr = 1, cfg = { mark: 66.85, liq: 76.94, side: 'short', p: .176 }, vol = .1;
+  let paths = [], hit = 0, total = 0, last = 0, col = {}, frame = 0;
+  const STEPS = 120, GROW = 1500, LIFE = 6500, EVERY = 95;
+  const gauss = () => { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+  // the spread is tuned by feedback: after each path it widens if too few paths reached the level, narrows if too many,
+  // so the share of red lines settles on the engine's number. Illustration only: the number itself comes from the engine.
+  function calibrate() { vol = Math.abs(Math.log(cfg.liq / cfg.mark)) / 1.4; }
+  function make() {
+    const up = cfg.side === 'short', b = Math.abs(Math.log(cfg.liq / cfg.mark)), sd = vol / Math.sqrt(STEPS);
+    const xs = [0]; let x = 0, touched = false;     // x is the move toward the level, so the barrier is always at +b
+    for (let i = 1; i <= STEPS; i++) {
+      x += sd * gauss();
+      if (x >= b) { xs.push(b); touched = true; break; }
+      xs.push(x);
+    }
+    total++; if (touched) hit++;
+    vol *= Math.exp(.06 * ((touched ? 0 : 1) * cfg.p - (touched ? 1 : 0) * (1 - cfg.p)));
+    return { xs: up ? xs : xs.map(v => -v), touched, born: performance.now() };
+  }
+  function colours() { const s = getComputedStyle(document.documentElement); col = { acc: s.getPropertyValue('--acc').trim(), ink: s.getPropertyValue('--ink').trim(), ink3: s.getPropertyValue('--ink-3').trim(), no: s.getPropertyValue('--no').trim() }; }
+  function size() { dpr = Math.min(2, devicePixelRatio || 1); W = cv.clientWidth; H = cv.clientHeight; cv.width = W * dpr; cv.height = H * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); }
+  function draw(now) {
+    if (!W) size();
+    if (frame++ % 90 === 0) colours();
+    ctx.clearRect(0, 0, W, H);
+    const up = cfg.side === 'short', b = (up ? 1 : -1) * Math.abs(Math.log(cfg.liq / cfg.mark)), span = Math.abs(b) * 1.55;
+    const L = 8, R = W - 8, T = 22, B = H - 20;
+    const Y = v => B - (v + span) / (2 * span) * (B - T);
+    const X = i => L + (R - L) * i / STEPS;
+    const yb = Y(b);
+    ctx.setLineDash([3, 4]); ctx.strokeStyle = col.no; ctx.globalAlpha = .7; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(L, yb); ctx.lineTo(R, yb); ctx.stroke(); ctx.setLineDash([]);
+    ctx.globalAlpha = 1; ctx.fillStyle = col.no; ctx.font = '500 11px "Geist Mono", ui-monospace, monospace';
+    ctx.textAlign = 'right'; ctx.fillText(`liquidation ${fmtPx(cfg.liq)}`, R, up ? yb - 7 : yb + 15);
+    ctx.fillStyle = col.ink3; ctx.textAlign = 'left'; ctx.fillText(`now ${fmtPx(cfg.mark)}`, L, H - 4); ctx.textAlign = 'right'; ctx.fillText('7 days', R, H - 4);
+    paths = paths.filter(p => now - p.born < LIFE);
+    for (const p of paths) {
+      const age = now - p.born, n = Math.min(p.xs.length - 1, Math.floor(STEPS * Math.min(1, age / GROW)));
+      const fade = age < LIFE - 1500 ? 1 : (LIFE - age) / 1500;
+      ctx.beginPath(); ctx.moveTo(X(0), Y(0));
+      for (let i = 1; i <= n; i++) ctx.lineTo(X(i), Y(p.xs[i]));
+      ctx.lineWidth = p.touched ? 1.25 : 1;
+      ctx.strokeStyle = p.touched ? col.no : col.ink3; ctx.globalAlpha = (p.touched ? .6 : .22) * fade; ctx.stroke();
+      if (p.touched && n === p.xs.length - 1) { ctx.globalAlpha = fade; ctx.fillStyle = col.no; ctx.beginPath(); ctx.arc(X(n), Y(p.xs[n]), 2.6, 0, 7); ctx.fill(); }
+      else if (n < p.xs.length - 1) { ctx.globalAlpha = .95; ctx.fillStyle = col.acc; ctx.beginPath(); ctx.arc(X(n), Y(p.xs[n]), 1.6, 0, 7); ctx.fill(); }
+    }
+    ctx.globalAlpha = .18; ctx.fillStyle = col.acc; ctx.beginPath(); ctx.arc(X(0), Y(0), 9, 0, 7); ctx.fill();
+    ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(X(0), Y(0), 4, 0, 7); ctx.fill();
+  }
+  function counter() { const el = $('#hcSim'); if (el && total) el.innerHTML = `<b class="num">${hit}</b> of <b class="num">${total}</b> simulated weeks hit liquidation. Each line is one possible week.`; }
+  function still() { const t = performance.now() - GROW; for (let i = 0; i < 90; i++) paths.push({ ...make(), born: t }); counter(); draw(performance.now()); }
+  function loop(now) {
+    if (now - last > EVERY) { paths.push(make()); last = now; if (total % 3 === 0) counter(); }
+    draw(now); requestAnimationFrame(loop);
+  }
+  addEventListener('resize', () => { W = 0; });
+  colours(); calibrate();
+  if (reduce) still(); else requestAnimationFrame(loop);
+  return { set(c) { cfg = c; calibrate(); hit = 0; total = 0; paths = []; if (reduce) still(); } };
+})();
+/* ================= hero: a real position from this week's top Jupiter traders, priced live ================= */
+$('#heroForm').addEventListener('submit', ev => { ev.preventDefault(); const v = $('#heroAddr').value.trim(); if (!v) return $('#heroAddr').focus(); loadPositions(v); $('#positions').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' }); });
+(async () => {
+  const col = p => p == null ? 'var(--ink-3)' : p < .05 ? 'var(--yes)' : p < .15 ? 'var(--mid)' : 'var(--no)';
+  try {
+    const { wallets } = await api('/api/positions/examples');
+    let r = null, p = null;
+    for (const w of wallets) {
+      const x = await api('/api/positions?address=' + encodeURIComponent(w.address)).catch(() => null);
+      p = x?.positions.find(q => q.covered && q.liquidation && !q.liquidation.note && q.liquidation.touch[2] != null);
+      if (p) { r = x; break; }
+    }
+    if (!p) return;
+    const L = p.liquidation, t7 = L.touch[2], pol = p.policies?.find(q => q.hours === 168);
+    $('#hcWho').textContent = `${short(r.address)} on ${p.venue === 'jupiter' ? 'Jupiter Perps' : 'Hyperliquid'}`;
+    $('#hcCoin').textContent = p.coin; $('#hcSide').textContent = `${p.side} ${(+p.leverage).toFixed(1)}×`;
+    $('#hcSize').textContent = fmtUsd(p.sizeUsd) + ' position';
+    $('#hcFoot').innerHTML = `<span>4h <b style="color:${col(L.touch[0])}">${pctS(L.touch[0])}</b></span><span>24h <b style="color:${col(L.touch[1])}">${pctS(L.touch[1])}</b></span><span class="sp"></span>`
+      + (pol?.costUsdc != null ? `<span class="cv">cover for 7 days <b>${fmtUsd(pol.costUsdc)}</b></span>` : '');
+    FAN?.set({ mark: +p.mark, liq: +L.price, side: p.side, p: t7 });
+    const el = $('#hcP'), t0 = performance.now(); el.style.color = col(t7);
+    const step = t => { const k = Math.min(1, (t - t0) / 1400), e = 1 - Math.pow(1 - k, 3); el.textContent = pct(t7 * e); if (k < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  } catch {}
+})();
+
+/* ================= track record: the live test and the test on history, scored the same way ================= */
+let QA = null, qaTab = 'fwd', qaModel = 'engine';
+const setQaTab = seg($('#qaTab'), b => { qaTab = b.dataset.d; renderQA(); });
+async function loadQA() {
+  try { QA = await api('/api/quality'); renderQA(); }
+  catch { $('#qa').innerHTML = '<div class="qa-wait t3">The checks are not available right now.</div>'; }
+}
+const p1 = v => v == null ? '—' : v < .001 ? '<0.1%' : (v * 100).toFixed(v < .1 ? 1 : 0) + '%';
+const dt = iso => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }) + ' UTC';
+const VERD = { in_line: ['in line', 'v-ok'], overstates: ['we say too much', 'v-hi'], understates: ['we say too little', 'v-lo'], few: ['few checks yet', 'v-few'] };
+function qaChart(bins) {
+  const W = 320, H = 260, L = 34, B = 26, T = 8, R = 8, mx = Math.min(1, Math.max(.2, ...bins.filter(b => b.n).map(b => Math.max(b.said, b.hi))) * 1.08);
+  const X = v => L + (W - L - R) * Math.sqrt(v / mx), Y = v => H - B - (H - B - T) * Math.sqrt(v / mx);   // square-root axes: small odds get room
+  const ticks = [0, .02, .05, .1, .2, .35, .5, .75, 1].filter(t => t <= mx);
+  const maxN = Math.max(...bins.map(b => b.n), 1);
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="What we said against what happened">`;
+  for (const t of ticks) s += `<line class="ax" x1="${L}" x2="${W - R}" y1="${Y(t)}" y2="${Y(t)}" stroke-opacity=".5"/><text x="${L - 6}" y="${Y(t) + 4}" text-anchor="end">${Math.round(t * 100)}</text><text x="${X(t)}" y="${H - 8}" text-anchor="middle">${Math.round(t * 100)}</text>`;
+  s += `<line class="dg" x1="${X(0)}" y1="${Y(0)}" x2="${X(mx)}" y2="${Y(mx)}"/>`;
+  for (const b of bins.filter(b => b.n)) {
+    const c = b.verdict === 'in_line' ? 'var(--yes)' : b.verdict === 'few' ? 'var(--ink-3)' : b.verdict === 'overstates' ? 'var(--no)' : 'var(--mid)';
+    s += `<line class="wh" x1="${X(b.said)}" x2="${X(b.said)}" y1="${Y(b.lo)}" y2="${Y(b.hi)}" stroke="${c}" stroke-opacity=".55"/>`;
+    s += `<circle cx="${X(b.said)}" cy="${Y(b.happened)}" r="${3 + 6 * Math.sqrt(b.n / maxN)}" fill="${c}"><title>${b.n} checks: said ${p1(b.said)}, happened ${p1(b.happened)}</title></circle>`;
+  }
+  return s + `<text x="${W - R}" y="${T + 10}" text-anchor="end">dashed: perfect</text></svg>`;
+}
+function renderQA() {
+  if (!QA) return;
+  const box = $('#qa'), back = qaTab === 'back';
+  const g = back ? QA.back.open : QA.fwd[qaModel] ?? QA.fwd.engine ?? QA.fwd.open;
+  const m = QA.method, pr = QA.back.progress;
+  const models = back ? '' : `<div class="seg" id="qaModel" role="group" aria-label="Model"><span class="pill"></span><button data-d="engine" aria-pressed="${qaModel === 'engine'}">Halley engine</button><button data-d="open" aria-pressed="${qaModel === 'open'}">Open model</button></div>`;
+  const intro = back
+    ? `The open model, the one that prices any CoinGecko token, replayed over the last ${Math.round(QA.method ? 87 : 87)} days on ${m.back.length} coins. At each date it only had prices up to that date. ${pr.running ? (pr.total ? `Running now: ${pr.done.toLocaleString('en')} of ${pr.total.toLocaleString('en')} checks.` : 'Loading prices for the run.') : ''}`
+    : `From ${QA.fwd.since ? dt(QA.fwd.since) : 'today'}, every ${m.every} both models price the same levels on ${m.fwdOpen.length} coins. Each check is scored when its term ends. ${QA.fwd.logged.toLocaleString('en')} logged so far${QA.fwd.nextDue ? `, next results ${dt(QA.fwd.nextDue)}` : ''}.`;
+  if (!g?.all) {
+    box.innerHTML = `<div class="qa-top"><p>${intro}</p>${models}</div><div class="qa-wait t3">${back ? 'The replay is running; the first scores appear within minutes.' : 'No check has reached the end of its term yet. 24-hour checks score a day after they are logged, 7-day checks a week after.'}</div>`;
+    if (!back) seg($('#qaModel'), b => { qaModel = b.dataset.d; renderQA(); });
+    return;
+  }
+  const a = g.all, sk = a.skill;
+  const binsRows = a.bins.filter(b => b.n).map(b => { const [t, c] = VERD[b.verdict]; return `<tr><td class="num">${Math.round(b.from * 100)}–${Math.round(b.to * 100)}%</td><td class="r num">${b.n}</td><td class="r num">${p1(b.said)}</td><td class="r num">${p1(b.happened)}</td><td class="r ${c}">${t}</td></tr>`; }).join('');
+  const sliceRows = g.slices.filter(s => s.n).map(s => `<tr><td>${s.key}</td><td class="r num">${s.n}</td><td class="r num">${p1(s.said)}</td><td class="r num">${p1(s.happened)}</td><td class="r num">${s.skill == null ? '—' : (s.skill > 0 ? '+' : '') + Math.round(s.skill * 100) + '%'}</td></tr>`).join('');
+  const assetRows = g.assets.slice(0, 14).map(s => `<tr><td>${esc(s.asset)}</td><td class="r num">${s.n}</td><td class="r num">${p1(s.said)}</td><td class="r num">${p1(s.happened)}</td><td class="r num ${s.skill != null && s.skill < 0 ? 'v-hi' : ''}">${s.skill == null ? '—' : (s.skill > 0 ? '+' : '') + Math.round(s.skill * 100) + '%'}</td></tr>`).join('');
+  const lvl = x => `${esc(x.asset)} ${x.level > x.spot ? 'up' : 'down'} ${Math.abs((x.level / x.spot - 1) * 100).toFixed(0)}% in ${x.hours === 24 ? '24h' : '7d'} · ${new Date(x.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
+  box.innerHTML = `<div class="qa-top"><p>${intro}</p>${models}</div>
+    <div class="qa-m">
+      <div><span>Checks scored</span><b>${a.n.toLocaleString('en')}</b><small>${g.assets.length} coins</small></div>
+      <div><span>We said, on average</span><b>${p1(a.said)}</b><small>chance of a touch</small></div>
+      <div><span>Touched in fact</span><b>${p1(a.happened)}</b><small>of the levels</small></div>
+      <div><span>Better than no model</span><b class="${sk != null && sk < 0 ? 'v-hi' : ''}">${sk == null ? '—' : (sk > 0 ? '+' : '') + Math.round(sk * 100) + '%'}</b><small>Brier ${a.brier.toFixed(4)} vs ${a.refBrier.toFixed(4)}</small></div>
+    </div>
+    <div class="qa-g">
+      <div class="qa-c">${qaChart(a.bins)}</div>
+      <div class="qa-t">
+        <h4>By what we said</h4>
+        <table><thead><tr><th>We said</th><th class="r">Checks</th><th class="r">Average</th><th class="r">Happened</th><th class="r">Verdict</th></tr></thead><tbody>${binsRows}</tbody></table>
+      </div>
+    </div>
+    <div class="qa-x">
+      <div class="qa-t"><h4>By term and side</h4><table><thead><tr><th>Slice</th><th class="r">Checks</th><th class="r">Said</th><th class="r">Happened</th><th class="r">vs no model</th></tr></thead><tbody>${sliceRows}</tbody></table></div>
+      <div class="qa-t"><h4>By coin</h4><table><thead><tr><th>Coin</th><th class="r">Checks</th><th class="r">Said</th><th class="r">Happened</th><th class="r">vs no model</th></tr></thead><tbody>${assetRows}</tbody></table></div>
+    </div>
+    <div class="qa-x">
+      <div><h4>Touched although we said under 3%</h4><ul>${g.surprises.length ? g.surprises.map(x => `<li><span>${lvl(x)}</span><b>${p1(x.p)}</b></li>`).join('') : '<li><span>None so far.</span></li>'}</ul></div>
+      <div><h4>Held although we said over 60%</h4><ul>${g.noShows.length ? g.noShows.map(x => `<li><span>${lvl(x)}</span><b>${p1(x.p)}</b></li>`).join('') : '<li><span>None so far.</span></li>'}</ul></div>
+    </div>
+    <p class="qa-note">How it is scored. Levels at ${m.levels[24].map(v => v * 100 + '%').join(', ')} up and down for 24 hours and ${m.levels[168].map(v => v * 100 + '%').join(', ')} for 7 days. A level counts as touched if any hourly high or low from CoinGecko reaches it, the same rule policies settle on. "Better than no model" compares the Brier score with a reference that, in hindsight, always says the share of levels that got touched at that distance and term, up or down alike. Beating it is a high bar; above zero means the odds carry real information about each case. The bars around each dot are the 90% range the result could land in by chance; a verdict is given only with 15 or more checks.${back ? ' The engine itself cannot be replayed: for the coins it models it always prices from its latest data, so it is tested only live.' : ''}</p>`;
+  if (!back) seg($('#qaModel'), b => { qaModel = b.dataset.d; renderQA(); });
+}
+loadQA(); setInterval(() => { if (!document.hidden) loadQA(); }, 5 * 60e3);
+
+/* ================= account: what a connected wallet sees ================= */
+let ACC = null, ACOV = null, AFEED = [], ALAST = 0;
+const THRESH = [2, 5, 10, 15, 20, 30, 50];
+const hzLbl = h => h === 4 ? '4h' : h === 24 ? '24h' : '7d';
+async function loadAccount() {
+  const on = Boolean(S.me);
+  $('#account').classList.toggle('hidden', !on); $('#navAcc').classList.toggle('hidden', !on);
+  if (!on) { ACC = ACOV = null; AFEED = []; ALAST = 0; return; }
+  $('#acAddr').textContent = S.me;
+  try {
+    [ACC, ACOV] = await Promise.all([api('/api/account'), api('/api/account/cover')]);
+    const f = await api('/api/account/alerts'); AFEED = f.alerts; ALAST = AFEED[0]?.id ?? 0;
+    renderAccount();
+  } catch (e) { $('#acCover').innerHTML = `<div class="ac-empty">${esc(mErr(e))}</div>`; }
+}
+function renderAccount() {
+  if (!ACC) return;
+  const b = ACOV?.balance;
+  $('#acBal').textContent = b ? `${b.usdc.toLocaleString('en', { maximumFractionDigits: 2 })} mUSDC · ${b.sol.toFixed(3)} SOL` : '—';
+  // cover
+  const t = ACOV?.totals, rows = ACOV?.rows ?? [];
+  $('#acTot').textContent = rows.length ? `${t.live} live · ${t.settled} settled${t.claimable > .0001 ? ` · ${t.claimable.toFixed(2)} to claim` : ''}` : '';
+  const sideName = r => r.kind === 'touch' ? (r.side === 'no' ? 'Sold cover' : r.side === 'both' ? 'Both sides' : 'Bought cover') : (r.side === 'no' ? 'NO' : r.side === 'both' ? 'Both' : 'YES');
+  const stat = r => r.status === 'claim' ? `<span class="st-claim">Claim ${r.payout.toFixed(2)}</span>` : r.status === 'claimed' ? '<span class="st-claimed">Paid out</span>'
+    : r.status === 'lost' ? `<span class="st-lost">${r.kind === 'touch' && r.side === 'yes' ? 'Not touched' : 'Lost'}</span>` : r.status === 'settling' ? 'Settling' : left(r.endAt);
+  $('#acCover').innerHTML = rows.length ? `<table><thead><tr><th>Policy or market</th><th class="r">Paid</th><th class="r">Worth now</th><th class="r">Result</th><th class="r">Status</th></tr></thead><tbody>${rows.map(r => `
+    <tr data-pda="${r.pda}"><td class="q">${esc(r.question)}<small>${sideName(r)} · ${r.units.toFixed(2)} units${r.crowd != null ? ` · crowd ${p1(r.crowd)}, Halley ${p1(r.fair)}` : ''}</small></td>
+      <td class="r num">${r.spent.toFixed(2)}</td><td class="r num">${r.value.toFixed(2)}</td>
+      <td class="r num ${r.pnl > .005 ? 'pnl-p' : r.pnl < -.005 ? 'pnl-n' : ''}">${r.pnl > 0 ? '+' : ''}${r.pnl.toFixed(2)}</td><td class="r">${stat(r)}</td></tr>`).join('')}</tbody></table>`
+    : `<div class="ac-empty">No cover yet. Insure a position from <a href="#positions">Positions</a>, or join a live policy below: buy YES to be paid if the level is touched, buy NO to earn the premium if it holds.</div><div class="ac-open" id="acOpen"></div>`;
+  if (!rows.length) acOpenPolicies();
+  document.querySelectorAll('#acCover tr[data-pda]').forEach(tr => tr.addEventListener('click', () => openMarketView(tr.dataset.pda)));
+  // watched wallets
+  $('#acWn').textContent = `${ACC.watches.length} of 5`;
+  $('#acWatch').innerHTML = ACC.watches.map(w => `<div class="w"><span class="a">${esc(short(w.address))}</span><span class="i">${w.positions ? `${w.positions} open${w.worst ? ` · highest ${hzLbl(ACC.settings.horizon)} ${p1(w.worst.t)}, ${esc(w.worst.name)}` : ''}` : 'no open positions'}</span>
+    <button data-open="${esc(w.address)}">Open</button><button data-rm="${esc(w.address)}">Remove</button></div>`).join('')
+    || `<div class="w"><span class="i">Add a wallet and Halley checks its positions for you${S.me ? `. <button class="lnk" data-add="${S.me}">Watch this wallet</button>` : ''}</span></div>`;
+  $$('#acWatch [data-open]').forEach(x => x.onclick = () => { loadPositions(x.dataset.open); $('#positions').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' }); });
+  $$('#acWatch [data-rm]').forEach(x => x.onclick = async () => { ACC = await api('/api/account/unwatch', { method: 'POST', body: JSON.stringify({ address: x.dataset.rm }) }); renderAccount(); });
+  $$('#acWatch [data-add]').forEach(x => x.onclick = () => watchAddr(x.dataset.add));
+  // settings
+  const s = ACC.settings;
+  $('#stOn').checked = s.alerts;
+  const tgRow = ACC.telegram.linked ? `<span class="t2">Linked</span> <button class="lnk" id="tgUn">Unlink</button>` : ACC.telegram.bot ? `<button class="btn btn-2" id="tgLink">Connect Telegram</button>` : '<span class="t3">Off</span>';
+  $('#acSet').innerHTML = `
+    <div class="row"><span>Horizon<small>the chance you are alerted on</small></span><div class="chips">${[4, 24, 168].map(h => `<button class="chip ${s.horizon === h ? 'on' : ''}" data-hz="${h}">${hzLbl(h)}</button>`).join('')}</div></div>
+    <div class="row"><span>Thresholds<small>alert when the chance crosses</small></span><div class="chips">${THRESH.map(x => `<button class="chip ${s.thresholds.includes(x) ? 'on' : ''}" data-th="${x}">${x}%</button>`).join('')}</div></div>
+    <div class="row"><span>Check every</span><div class="chips">${[5, 10, 30, 60].map(x => `<button class="chip ${s.everyMin === x ? 'on' : ''}" data-ev="${x}">${x}m</button>`).join('')}</div></div>
+    <div class="row"><span>Risk back down</span><input type="checkbox" class="sw" data-k="riskDown" ${s.riskDown ? 'checked' : ''}></div>
+    <div class="row"><span>Opened and closed positions</span><input type="checkbox" class="sw" data-k="openClose" ${s.openClose ? 'checked' : ''}></div>
+    <div class="row"><span>Quiet hours<small>your local time</small></span><span><select id="qFrom">${Array.from({ length: 24 }, (_, h) => `<option ${s.quiet.from === h ? 'selected' : ''}>${h}</option>`).join('')}</select> to <select id="qTo">${Array.from({ length: 24 }, (_, h) => `<option ${s.quiet.to === h ? 'selected' : ''}>${h}</option>`).join('')}</select> <input type="checkbox" class="sw" id="qOn" ${s.quiet.on ? 'checked' : ''}></span></div>
+    <div class="row"><span>Telegram<small>alerts in the chat with @${esc(ACC.telegram.bot || 'HalleyLive_bot')}</small></span><span>${tgRow}</span></div>
+    <div class="row"><span>Browser<small>while this tab is open</small></span><input type="checkbox" class="sw" id="brOn" ${s.browser && 'Notification' in window && Notification.permission === 'granted' ? 'checked' : ''}></div>
+    <div class="row"><span>Settlements of your cover are always sent.</span><button class="lnk" id="acTest">Send a test alert</button></div>`;
+  const save = async patch => { ACC = await api('/api/account/settings', { method: 'POST', body: JSON.stringify({ settings: { ...ACC.settings, ...patch } }) }); renderAccount(); };
+  $$('#acSet [data-hz]').forEach(x => x.onclick = () => save({ horizon: +x.dataset.hz }));
+  $$('#acSet [data-ev]').forEach(x => x.onclick = () => save({ everyMin: +x.dataset.ev }));
+  $$('#acSet [data-th]').forEach(x => x.onclick = () => { const v = +x.dataset.th, cur = ACC.settings.thresholds; const next = cur.includes(v) ? cur.filter(y => y !== v) : [...cur, v].sort((a, b) => a - b); if (next.length) save({ thresholds: next.slice(0, 5) }); });
+  $$('#acSet [data-k]').forEach(x => x.onchange = () => save({ [x.dataset.k]: x.checked }));
+  const quiet = () => save({ quiet: { on: $('#qOn').checked, from: +$('#qFrom').value, to: +$('#qTo').value }, tz: new Date().getTimezoneOffset() });
+  $('#qOn').onchange = quiet; $('#qFrom').onchange = quiet; $('#qTo').onchange = quiet;
+  $('#brOn').onchange = async ev => {
+    if (ev.target.checked && 'Notification' in window && Notification.permission !== 'granted') { const p = await Notification.requestPermission(); if (p !== 'granted') { ev.target.checked = false; toast('Notifications are blocked in this browser'); return; } }
+    save({ browser: ev.target.checked });
+  };
+  $('#acTest').onclick = async () => { await api('/api/account/test', { method: 'POST', body: '{}' }); pollAlerts(); toast('Test alert sent'); };
+  if ($('#tgLink')) $('#tgLink').onclick = async () => { const r = await api('/api/account/tg-link', { method: 'POST', body: '{}' }); window.open(r.url, '_blank', 'noopener'); toast('Press Start in Telegram, then come back'); waitTgLink(); };
+  if ($('#tgUn')) $('#tgUn').onclick = async () => { ACC = await api('/api/account/tg-unlink', { method: 'POST', body: '{}' }); renderAccount(); };
+  renderFeed();
+  renderSetup(rows);
+}
+/* empty cover: the live policies anyone can join right now */
+async function acOpenPolicies() {
+  const el = $('#acOpen'); if (!el) return;
+  const live = (liveTab === 'live' && LIVE.length ? LIVE : await api('/api/markets?status=live').catch(() => [])).filter(m => !m.outcome).slice(0, 4);
+  if (!live.length) { el.remove(); return; }
+  el.innerHTML = `<div class="ac-oh t3 small"><span>Live now</span><span>Halley</span><span>Crowd</span><span>Closes</span></div>` + live.map(m => `
+    <button class="ac-o" data-pda="${m.pda}"><span class="q"><span class="av" style="background:${colorOf(m.symbol)}">${esc(m.symbol.replace('$', '').slice(0, 3).toUpperCase())}</span>${esc(m.question)}</span>
+      <span class="num">${pct(m.fair)}</span><span class="num">${m.crowd != null ? pct(m.crowd) : '—'}</span><span class="num t3">${left(m.endAt)}</span></button>`).join('');
+  $$('#acOpen [data-pda]').forEach(b => b.onclick = () => openMarketView(b.dataset.pda));
+}
+/* set-up: what is left to get the full use of the account; hides itself when everything is done */
+function renderSetup(rows) {
+  const el = $('#acSetup'); if (!el || !ACC) return;
+  const usdc = ACOV?.balance?.usdc ?? 0;
+  const steps = [
+    { done: usdc > 0, t: 'Test funds', d: 'mUSDC to buy or sell cover', a: 'Get test mUSDC', go: () => $('#acFunds').click() },
+    { done: ACC.watches.length > 0, t: 'Watch a wallet', d: 'Halley checks its positions for you', a: 'Add one', go: () => $('#acAddIn').focus() },
+    { done: !!ACC.settings.alerts, t: 'Alerts on', d: 'when the chance of liquidation crosses your levels', a: 'Turn on', go: () => { $('#stOn').click(); } },
+    { done: !!ACC.telegram?.linked, t: 'Telegram', d: 'alerts in the chat, the app on your phone', a: 'Connect', go: () => $('#tgLink')?.click() },
+    { done: rows.length > 0, t: 'First cover', d: 'insure a position or join a live policy', a: 'See policies', go: () => $('#live').scrollIntoView({ behavior: 'smooth' }) },
+  ];
+  const n = steps.filter(x => x.done).length;
+  el.classList.toggle('hidden', n === steps.length);
+  el.innerHTML = `<div class="ac-h"><h3>Get set up</h3><span class="t3 small num">${n} of ${steps.length}</span></div>
+    <div class="ac-bar"><i style="width:${n / steps.length * 100}%"></i></div>
+    <ol class="ac-steps">${steps.map((x, i) => `<li class="${x.done ? 'done' : ''}"><span class="ck">${x.done ? '<svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></svg>' : i + 1}</span><span class="tx"><b>${x.t}</b><small>${x.d}</small></span>${x.done ? '' : `<button class="btn btn-2" data-i="${i}">${x.a}</button>`}</li>`).join('')}</ol>`;
+  $$('#acSetup [data-i]').forEach(b => b.onclick = () => steps[+b.dataset.i].go());
+}
+function renderFeed(fresh = new Set()) {
+  $('#acFeed').innerHTML = AFEED.length ? AFEED.slice(0, 20).map(a => { const [title, ...rest] = a.text.split('\n'); return `<div class="f ${fresh.has(a.id) ? 'new' : ''}"><b>${esc(title)}</b>${esc(rest.join('\n'))}<time>${dt(a.at)}</time></div>`; }).join('')
+    : '<div class="none">Alerts land here: risk on your watched wallets, settlements of your cover.</div>';
+  if (AFEED[0]) api('/api/account/read', { method: 'POST', body: JSON.stringify({ upto: AFEED[0].id }) }).catch(() => {});
+}
+async function pollAlerts() {
+  if (!S.me || !ACC) return;
+  try {
+    const r = await api('/api/account/alerts?since=' + ALAST); if (!r.alerts.length) return;
+    AFEED = [...r.alerts, ...AFEED].slice(0, 40); ALAST = AFEED[0].id;
+    renderFeed(new Set(r.alerts.map(a => a.id)));
+    const top = r.alerts[0].text.split('\n');
+    toast(top[0]);
+    if (ACC.settings.browser && 'Notification' in window && Notification.permission === 'granted' && document.hidden) new Notification('Halley', { body: r.alerts[0].text.slice(0, 180), icon: '/tg/icon-192.png' });
+    if (r.alerts.some(a => a.kind === 'settled')) { ACOV = await api('/api/account/cover'); renderAccount(); }
+  } catch {}
+}
+setInterval(pollAlerts, 60e3);
+async function watchAddr(a) {
+  try { ACC = await api('/api/account/watch', { method: 'POST', body: JSON.stringify({ address: a }) }); renderAccount(); toast('Watching ' + short(a)); }
+  catch (e) { toast(e.code === 'watch_limit' ? 'Up to 5 wallets' : mErr(e)); }
+}
+$('#acAdd').addEventListener('submit', ev => { ev.preventDefault(); const v = $('#acAddIn').value.trim(); if (v) { watchAddr(v); $('#acAddIn').value = ''; } });
+$('#stOn').addEventListener('change', ev => ACC && api('/api/account/settings', { method: 'POST', body: JSON.stringify({ settings: { ...ACC.settings, alerts: ev.target.checked } }) }).then(r => { ACC = r; renderAccount(); }));
+$('#acFunds').onclick = async () => { try { await api('/api/faucet', { method: 'POST', body: '{}' }); toast('Test funds on the way'); setTimeout(async () => { ACOV = await api('/api/account/cover'); renderAccount(); refreshBal(); }, 5000); } catch (e) { toast(mErr(e)); } };
+$('#toAcc').onclick = () => $('#account').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' });
+
+/* phones: tables become stacked rows, each cell keeps its column name */
+(() => {
+  const label = () => document.querySelectorAll('main table').forEach(t => {
+    t.classList.add('stack');
+    const names = [...t.querySelectorAll('thead th')].map(h => h.textContent.trim());
+    t.querySelectorAll('tbody tr').forEach(r => [...r.children].forEach((c, i) => { if (names[i] && c.dataset.label !== names[i]) c.dataset.label = names[i]; }));
+  });
+  let q = 0; new MutationObserver(() => { if (!q) q = requestAnimationFrame(() => { q = 0; label(); }); }).observe(document.querySelector('main'), { childList: true, subtree: true });
+  label();
+})();
+
+/* after Connect Telegram: check every few seconds and when the tab comes back, then say so */
+let tgWait = 0;
+function waitTgLink() {
+  const until = Date.now() + 180e3; clearInterval(tgWait);
+  const tick = async () => {
+    await loadAccount().catch(() => {});
+    if (ACC?.telegram?.linked) { clearInterval(tgWait); toast('Telegram linked. Alerts will arrive in the chat.'); }
+    else if (Date.now() > until) clearInterval(tgWait);
+  };
+  tgWait = setInterval(tick, 4e3);
+  addEventListener('focus', tick, { once: true });
+}
+if (new URLSearchParams(location.search).has('linked')) {
+  history.replaceState(null, '', location.pathname + location.hash);
+  setTimeout(() => loadAccount().then(() => { if (ACC?.telegram?.linked) toast('Telegram linked. Alerts will arrive in the chat.'); $('#account')?.scrollIntoView(); }).catch(() => {}), 600);
+}
+
+/* the phone in the Telegram section runs the real mini app; it follows the site theme */
+(() => {
+  const f = $('#tgxApp'); if (!f) return;
+  const scr = $('#tgxScreen'); new ResizeObserver(() => scr.style.setProperty('--k', scr.clientWidth / 375)).observe(scr);
+  const theme = () => document.documentElement.dataset.theme || 'dark';
+  const load = () => { if (!f.src) f.src = `${f.dataset.src}&scheme=${theme()}`; };
+  new IntersectionObserver((es, o) => { if (es.some(e => e.isIntersecting)) { load(); o.disconnect(); } }, { rootMargin: '400px' }).observe(f);
+  new MutationObserver(() => f.contentWindow?.postMessage({ halley: 'scheme', scheme: theme() }, location.origin)).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+})();

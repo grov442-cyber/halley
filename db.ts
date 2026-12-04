@@ -53,4 +53,65 @@ export async function migrate() {
   )`);
   await q(`create index if not exists trades_pda on trades (pda)`);
   await q(`alter table trades add column if not exists shares double precision`);
+  await q(`create table if not exists watches (
+    id serial primary key,
+    chat_id bigint not null,
+    address text not null,
+    created_at timestamptz not null default now(),
+    checked_at timestamptz,
+    state jsonb,
+    unique (chat_id, address)
+  )`);
+  await q(`create table if not exists tg_users (
+    user_id bigint primary key,
+    settings jsonb not null default '{}',
+    created_at timestamptz not null default now(),
+    seen_at timestamptz not null default now()
+  )`);
+  // quality: every probability we test, and what happened
+  await q(`create table if not exists checks (
+    id bigserial primary key,
+    run text not null check (run in ('back','fwd')),
+    model text not null check (model in ('engine','open')),
+    asset text not null,
+    made_at timestamptz not null,
+    spot double precision not null,
+    level double precision not null,
+    dist double precision not null,
+    hours int not null,
+    p double precision not null,
+    due_at timestamptz not null,
+    touched boolean,
+    extreme double precision,
+    resolved_at timestamptz,
+    unique (run, model, asset, made_at, level, hours)
+  )`);
+  await q(`create index if not exists checks_due on checks (due_at) where touched is null`);
+  // account of a connected wallet
+  await q(`create table if not exists accounts (
+    address text primary key,
+    settings jsonb not null default '{}',
+    tg_user bigint,
+    read_upto bigint,
+    created_at timestamptz not null default now(),
+    seen_at timestamptz not null default now()
+  )`);
+  await q(`create table if not exists acct_watches (
+    id serial primary key,
+    owner text not null references accounts(address) on delete cascade,
+    address text not null,
+    created_at timestamptz not null default now(),
+    checked_at timestamptz,
+    state jsonb,
+    unique (owner, address)
+  )`);
+  await q(`create table if not exists alerts (
+    id bigserial primary key,
+    owner text not null,
+    kind text not null,
+    address text,
+    text text not null,
+    at timestamptz not null default now()
+  )`);
+  await q(`create index if not exists alerts_owner on alerts (owner, id desc)`);
 }
