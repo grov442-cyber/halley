@@ -298,8 +298,8 @@ const engineName = (a: Asset) => a.engine ?? "X" + (a.mint ?? a.key.replace(/[^A
 
 /* ---------------- risk on the engine (open model on CoinGecko history for the long tail) ---------------- */
 const MM = 0.005, MAX_RISK = 0.05;
-async function riskOf(a: Asset, side: "long" | "short", entry: number, leverage: number, hours: number, closes?: number[]) {
-  const body: any = { asset: engineName(a), spot: a.price, entry, leverage, side, hours, maintenanceMargin: MM, maxRisk: MAX_RISK };
+async function riskOf(a: Asset, side: "long" | "short", entry: number, leverage: number, hours: number, closes?: number[], maxRisk = MAX_RISK) {
+  const body: any = { asset: engineName(a), spot: a.price, entry, leverage, side, hours, maintenanceMargin: MM, maxRisk };
   if (!a.engine) body.dailyCloses = (closes ?? await assetCloses(a)).slice(-400);
   const r = await engine("/v1/risk", body);
   if (!r || !Number.isFinite(r.touchProbability)) throw unavailable();
@@ -515,13 +515,17 @@ function b58encode(buf: Buffer) {
   return out;
 }
 const PAC_LIMITS = { minMargin: 10, maxMargin: 1000, maxNotional: 5000 };
-const pacPending = new Map<string, { user: string; steps: any[]; exp: number; meta: any }>();
+const pacPending = new Map<string, { user: string; steps: any[]; exp: number; meta: any; after?: (done: any[]) => Promise<any> }>();
 async function pacState(user: string) {
-  const [acct, positions, mk] = await Promise.all([pac.account(user).catch(() => null), pac.positions(user).catch(() => []), pac.markets().catch(() => ({}))]);
+  const [acct, positions, mk, orders, ag] = await Promise.all([pac.account(user).catch(() => null), pac.positions(user).catch(() => []), pac.markets().catch(() => ({})),
+    pac.openOrders(user).catch(() => []), agentOf(user).catch(() => null)]);
   return {
     network: "testnet", registered: Boolean(acct), builder: Boolean(pac.BUILDER_CODE),
     balance: acct ? Number(acct.balance) : 0, equity: acct ? Number(acct.account_equity) : 0, available: acct ? Number(acct.available_to_spend) : 0,
     pending: acct ? Number(acct.pending_balance) : 0, positions, markets: Object.keys(mk).length, limits: PAC_LIMITS,
+    orders: orders.filter((o: any) => !o.reduce_only || o.order_type === "limit").map((o: any) => ({ id: o.order_id, symbol: o.symbol, side: o.side === "bid" ? "long" : "short",
+      type: o.order_type, price: Number(o.price) || Number(o.stop_price) || null, amount: Number(o.initial_amount), filled: Number(o.filled_amount), reduceOnly: o.reduce_only })),
+    agent: ag ? { address: ag.agent, guard: ag.guard } : null, automation: pac.automation,
   };
 }
 async function pacFund(user: string) {
@@ -540,7 +544,12 @@ async function pacPrepare(user: string, b: any) {
   const [settings, mine] = await Promise.all([pac.settings(user), pac.positions(user)]);
   const cur = settings.find((x: any) => x.symbol === sym), pos = mine.find((x: any) => x.coin === sym);
   const steps: any[] = []; let meta: any;
-  if (action === "open") {
+  if (action === "cancel") {
+    const oid = Number(b.orderId);
+    if (!Number.isInteger(oid) || !(await pac.openOrders(user)).some((o: any) => o.order_id === oid)) throw new HttpError(404, "no_order");
+    steps.push(pac.cancelStep(sym, oid, `Cancel ${sym} order ${oid}`));
+    meta = { action, symbol: sym, orderId: oid };
+  } else if (action === "open" || action === "limit") {
     if (pos) throw new HttpError(409, "position_open");
     const side: "long" | "short" = b.side === "short" ? "short" : "long";
     const days = Number(b.days), margin = Number(b.margin), want = Number(b.leverage);
@@ -548,20 +557,33 @@ async function pacPrepare(user: string, b: any) {
     if (!(margin >= PAC_LIMITS.minMargin && margin <= PAC_LIMITS.maxMargin)) throw new HttpError(400, "bad_margin");
     if (margin > Number(acct.available_to_spend)) throw new HttpError(409, "pacifica_low_balance");
     const a = await assetInfo("c:" + sym);
-    const risk = await riskOf({ ...a, price: mark }, side, mark, Math.max(1, Math.min(100, want || 1)), days ? days * 24 : 1 / 6);
+    // a limit order enters at its own price: risk, size and the chance it fills are measured from there
+    const limit = action === "limit" ? Number(b.price) : null;
+    if (limit != null && !(limit > 0 && (side === "long" ? limit < mark : limit > mark) && Math.abs(limit / mark - 1) < 0.5)) throw new HttpError(400, "bad_price");
+    const entry = limit ?? mark;
+    const risk = await riskOf({ ...a, price: mark }, side, entry, Math.max(1, Math.min(100, want || 1)), days ? days * 24 : 1 / 6);
     const cap = Math.min(m.maxLeverage, Math.floor(risk.maxLeverage ?? 0));
     if (cap < 1) throw new HttpError(422, "no_safe_leverage");
     const lev = Math.floor(want);
     if (!(lev >= 1)) throw new HttpError(400, "bad_leverage");
     if (lev > cap) throw Object.assign(new HttpError(422, "above_safe_leverage"), { extra: { safe: cap } });
-    const notional = Math.min(margin * lev, PAC_LIMITS.maxNotional);
-    const amount = pac.roundDown(notional / mark, m.lot);
-    if (Number(amount) * mark < m.minUsd) throw new HttpError(400, "too_small");
-    const stop = Number(b.stop) > 0 && (side === "long" ? Number(b.stop) < mark : Number(b.stop) > mark) ? Number(b.stop) : null;
+    const stop = Number(b.stop) > 0 && (side === "long" ? Number(b.stop) < entry : Number(b.stop) > entry) ? Number(b.stop) : null;
+    const tp = Number(b.tp) > 0 && (side === "long" ? Number(b.tp) > entry : Number(b.tp) < entry) ? Number(b.tp) : null;
+    // sizing by risk: the size whose loss at the stop equals the dollars the user is ready to lose (fees included), never above margin × leverage
+    const riskUsd = Number(b.riskUsd) > 0 ? Number(b.riskUsd) : null;
+    if (riskUsd && !stop) throw new HttpError(400, "stop_needed");
+    const byRisk = riskUsd && stop ? riskUsd / (Math.abs(entry - stop) + entry * 0.0008) * entry : Infinity;
+    const notional = Math.min(margin * lev, PAC_LIMITS.maxNotional, byRisk);
+    const amount = pac.roundDown(notional / entry, m.lot);
+    if (Number(amount) * entry < m.minUsd) throw new HttpError(400, "too_small");
     if (!m.isolatedOnly && !cur?.isolated) steps.push(pac.step("/account/margin", "update_margin_mode", { symbol: sym, is_isolated: true }, `Use isolated margin on ${sym}`));
     if ((Number(cur?.leverage) || m.maxLeverage) !== lev) steps.push(pac.step("/account/leverage", "update_leverage", { symbol: sym, leverage: lev }, `Set ${sym} leverage to ${lev}×`));
-    steps.push(pac.orderStep({ symbol: sym, amount, side: side === "long" ? "bid" : "ask", reduceOnly: false, stop, tick: m.tick }, `${side === "long" ? "Buy" : "Sell"} ${amount} ${sym} at market`));
-    meta = { action, symbol: sym, side, leverage: lev, safe: cap, margin, amount: Number(amount), notionalUsd: Number(amount) * mark, mark, days, stop,
+    if (limit != null) steps.push(pac.limitStep({ symbol: sym, amount, side: side === "long" ? "bid" : "ask", price: limit, tp, sl: stop, tick: m.tick }, `${side === "long" ? "Buy" : "Sell"} ${amount} ${sym} at ${pac.roundPx(limit, m.tick)} (limit)`));
+    else steps.push(pac.orderStep({ symbol: sym, amount, side: side === "long" ? "bid" : "ask", reduceOnly: false, stop, tp, tick: m.tick }, `${side === "long" ? "Buy" : "Sell"} ${amount} ${sym} at market`));
+    const A: Asset = { ...a, price: mark }, H = days ? days * 24 : 24;
+    const [fill, pStop, pTp] = await Promise.all([limit != null ? touchSafe(A, limit, H) : 1, stop ? touchSafe(A, stop, H) : null, tp ? touchSafe(A, tp, H) : null]);
+    meta = { action, symbol: sym, side, leverage: lev, safe: cap, margin, amount: Number(amount), notionalUsd: Number(amount) * entry, mark, entry, days, stop, tp, riskUsd,
+      sizedByRisk: byRisk < margin * lev, fillChance: fill, stopChance: pStop, tpChance: pTp,
       touch: risk.touch, liquidationPrice: risk.liquidationPrice, source: risk.source };
   } else if (action === "reduce" || action === "close" || action === "margin") {
     if (!pos) throw new HttpError(404, "no_position");
@@ -587,11 +609,29 @@ async function pacPrepare(user: string, b: any) {
         meta = { action, symbol: sym, usd: add, safe: plan.safeLeverage, mark };
       }
     }
+  } else if (action === "tpsl") {
+    if (!pos) throw new HttpError(404, "no_position");
+    const tp = Number(b.tp) > 0 && (pos.side === "long" ? Number(b.tp) > mark : Number(b.tp) < mark) ? Number(b.tp) : null;
+    const sl = Number(b.stop) > 0 && (pos.side === "long" ? Number(b.stop) < mark : Number(b.stop) > mark) ? Number(b.stop) : null;
+    if (!tp && !sl) throw new HttpError(400, "bad_level");
+    steps.push(pac.tpslStep(sym, pos.side, tp, sl, m.tick, `Set ${sym}${tp ? " take-profit " + pac.roundPx(tp, m.tick) : ""}${sl ? " stop " + pac.roundPx(sl, m.tick) : ""}`));
+    meta = { action, symbol: sym, tp, stop: sl, mark };
   } else throw new HttpError(400, "bad_action");
   const ref = randomBytes(12).toString("hex");
   for (const [k, v] of pacPending) if (v.exp < Date.now()) pacPending.delete(k);
   pacPending.set(ref, { user, steps, exp: Date.now() + 85e3, meta });
   return { ref, steps: steps.map(s => ({ label: s.label, message: s.message })), summary: meta, builder: Boolean(pac.BUILDER_CODE) };
+}
+/** The chance each level is touched before the term ends: a stop, a take-profit, a limit entry. From the engine. */
+async function pacLevels(b: any) {
+  const sym = cleanSym(b.symbol), days = Math.max(1, Math.min(30, Number(b.days) || 1));
+  const mark = (await pac.prices())[sym]?.mark;
+  if (!(mark > 0)) throw new HttpError(404, "not_listed");
+  const A: Asset = { ...(await assetInfo("c:" + sym)), price: mark };
+  const lv = ["stop", "tp", "price"].map(k => [k, Number(b[k])] as const).filter(([, v]) => v > 0 && Math.abs(v / mark - 1) < 0.5);
+  const out: any = { symbol: sym, mark, days };
+  await Promise.all(lv.map(async ([k, v]) => { out[k] = { level: v, chance: await touchSafe(A, v, days * 24) }; }));
+  return out;
 }
 async function pacSubmit(user: string, b: any) {
   const p = pacPending.get(String(b.ref ?? ""));
@@ -603,14 +643,358 @@ async function pacSubmit(user: string, b: any) {
   pacPending.delete(String(b.ref));
   const done: any[] = [];
   for (let i = 0; i < p.steps.length; i++) {
-    try { done.push(await pac.relay(user, p.steps[i], b58encode(sigs[i]))); }
-    catch (e: any) { throw Object.assign(new HttpError(409, "venue_rejected"), { extra: { detail: e?.detail ?? null, step: p.steps[i].label, done: i } }); }
+    try { done.push(await pac.relay(user, p.steps[i], b58encode(sigs[i]))); if (p.steps[i].check) await p.steps[i].check(); }
+    catch (e: any) { throw Object.assign(new HttpError(409, e?.message === "hedge_not_filled" ? "hedge_not_filled" : "venue_rejected"), { extra: { detail: e?.detail ?? null, step: p.steps[i].label, done: i } }); }
   }
+  const extra = p.after ? await p.after(done).catch((e: any) => { console.error("act after", e?.message); return null; }) : null;
   const m = p.meta;
   await q(`insert into venue_actions (wallet, venue, action, symbol, side, leverage, amount, notional, meta) values ($1,'pacifica',$2,$3,$4,$5,$6,$7,$8)`,
     [user, m.action, m.symbol, m.side ?? null, m.leverage ?? null, m.amount ?? m.usd ?? null, m.notionalUsd ?? (m.amount && m.mark ? m.amount * m.mark : m.usd ?? null), JSON.stringify(m)]).catch(() => {});
   cache.delete("pos:" + user); cache.delete("prof:" + user);
-  return { ok: true, action: m.action, symbol: m.symbol, orderId: done.at(-1)?.order_id ?? null };
+  return { ok: true, action: m.action, symbol: m.symbol, orderId: done.at(-1)?.order_id ?? null, ...(extra ?? {}) };
+}
+
+/* ---------------- earn funding (carry): a funding leg on the perp, a hedge leg against the price ----------------
+   The two legs cancel the price move, so what is left is the funding the perp side receives, minus fees. The danger is
+   the one every carry trader knows: the perp leg can be liquidated on a sharp move while the hedge leg stays open, and
+   the "neutral" position becomes a naked one. Halley prices that chance with the engine before the trade, and a guard
+   watches it every minute: it adds margin or cuts both legs while the chance is still small, and closes both when the
+   funding turns and would cost more than the exit fees. Fees and funding are the venue's own numbers. */
+const CARRY = { minUsd: 20, maxUsd: 5000, maxRisk: 0.02, defend24h: 0.05, close4h: 0.05, levs: [10, 8, 6, 5, 4, 3, 2, 1] };
+const cleanSym = (v: any) => String(v ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12);
+const mean = (xs: number[]) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
+async function agentOf(wallet: string) {
+  const [a] = await q(`select agent, sealed, guard from agents where wallet = $1 and venue = 'pacifica' and revoked_at is null`, [wallet]);
+  return a ?? null;
+}
+async function carryQuote(user: string | null, b: any) {
+  const sym = cleanSym(b.symbol || "SOL"), usd = Number(b.usd ?? 200), days = Number(b.days ?? 7);
+  if (!(usd >= CARRY.minUsd && usd <= CARRY.maxUsd)) throw new HttpError(400, "bad_size");
+  if (!Number.isInteger(days) || days < 1 || days > 30) throw new HttpError(400, "bad_days");
+  const [mk, px, hist, spots, acct] = await Promise.all([pac.markets(), pac.prices(), pac.fundingHistory(sym), pac.spotMarkets().catch(() => ({})),
+    user ? pac.account(user).catch(() => null) : null]);
+  const m = mk[sym], mark = px[sym]?.mark;
+  if (!m || !(mark > 0)) throw new HttpError(404, "not_listed");
+  const rates = hist.map((x: any) => x.rate), now = px[sym].nextFunding;
+  const avg24 = mean(rates.slice(0, 24)) ?? now, avg7 = mean(rates.slice(0, 168)) ?? avg24;
+  const side: "short" | "long" = (avg7 ?? 0) >= 0 ? "short" : "long";         // positive funding: longs pay shorts
+  const sgn = side === "short" ? 1 : -1;
+  const earn = Math.min(avg24 * sgn, avg7 * sgn, now * sgn);                   // the lowest of now, day and week: no optimism
+  const qty = Number(pac.roundDown(usd / mark, m.lot)), notional = qty * mark;
+  if (notional < m.minUsd) throw new HttpError(400, "too_small");
+  // hedge: spot on the same venue when its book can fill the size within 1%, otherwise a position the user holds elsewhere
+  const sp = (spots as any)[sym];
+  const spotPx = side === "short" && sp ? await pac.fillPrice(sp.symbol, "buy", qty, mark, 0.01).catch(() => null) : null;
+  const hedge = b.hedge === "held" || !spotPx ? "held" : "spot";
+  const taker = acct ? Number(acct.taker_fee) || 0.0004 : 0.0004, mmr = 1 / (2 * m.maxLeverage);
+  const legs = hedge === "spot" ? 2 : 1;
+  const fees = { open: notional * taker * legs, close: notional * taker * legs, taker, legs };
+  // leverage of the perp leg: the highest whose chance of liquidation over the whole term stays under 2%
+  const a = await assetInfo("c:" + sym), A: Asset = { ...a, price: mark }, hours = days * 24;
+  let pick: any = null;
+  for (const lev of CARRY.levs.filter(l => l <= m.maxLeverage)) {
+    const margin = notional / lev;
+    const liq = pac.isolatedLiq(side, mark, qty, margin, m.maxLeverage);
+    const t = liq ? await touchSafe(A, liq, hours) : 0;
+    pick = { lev, margin, liq, touch: t ?? 0 };
+    if ((t ?? 0) <= CARRY.maxRisk) break;
+  }
+  const lossIfLiq = notional * (mmr + taker);       // the hedge keeps the move; lost: the maintenance margin and the hedge's exit fee
+  const income = notional * earn * hours;
+  const expected = income - fees.open - fees.close - pick.touch * lossIfLiq;
+  const capital = pick.margin + (hedge === "spot" ? notional * (1 + taker) : 0);
+  const breakevenHours = earn > 0 ? (fees.open + fees.close) / (notional * earn) : null;
+  const verdict = earn <= 0 ? "funding_against" : pick.touch > CARRY.maxRisk ? "too_risky" : breakevenHours! > hours ? "fees_exceed" : expected <= 0 ? "no_edge" : "ok";
+  const market = await cgDerivs(sym).catch(() => null);
+  return {
+    symbol: sym, venue: "pacifica", network: "testnet", side, hedge, hedgeSpot: sp ? { symbol: sp.symbol, fillable: Boolean(spotPx), price: spotPx } : null,
+    qty, notional, mark, days, leverage: pick.lev, margin: pick.margin, liquidationPrice: pick.liq, touch: pick.touch, maxRisk: CARRY.maxRisk,
+    funding: { now, avg24, avg7, earnHourly: earn, points: rates.length, source: "Pacifica funding history, hourly" },
+    fees, breakevenHours, incomeUsd: income, lossIfLiquidatedUsd: lossIfLiq, expectedUsd: expected, capitalUsd: capital,
+    aprPct: capital > 0 ? expected / capital * 365 / days * 100 : null, verdict,
+    guard: { defendAt24h: CARRY.defend24h, closeAt4h: CARRY.close4h, exitWhen: "funding turns and its next day would cost more than the exit fees" },
+    elsewhere: market ? { fundingAvgPct: market.fundingAvgPct, venues: market.venues, top: market.top, source: market.source } : null,
+    automation: pac.automation, at: new Date().toISOString(),
+  };
+}
+const spotBalance = async (user: string, base: string) => {
+  const acct = await pac.account(user).catch(() => null);
+  return Number((acct?.spot_balances ?? []).find((x: any) => x.symbol === base || x.asset === base)?.amount ?? 0);
+};
+async function carryPrepare(user: string, b: any) {
+  const qt = await carryQuote(user, b);
+  if (qt.verdict !== "ok") throw Object.assign(new HttpError(422, "carry_" + qt.verdict), { extra: { quote: qt } });
+  if (b.hedge === "spot" && qt.hedge !== "spot") throw new HttpError(409, "spot_unavailable");
+  if (qt.hedge === "held" && b.heldConfirm !== true) throw new HttpError(400, "confirm_hedge");
+  const [acct, mine, settings, [open]] = await Promise.all([pac.account(user).catch(() => null), pac.positions(user), pac.settings(user),
+    q(`select id from carries where wallet = $1 and symbol = $2 and status = 'open'`, [user, qt.symbol])]);
+  if (!acct) throw new HttpError(409, "pacifica_unfunded");
+  if (open || mine.some((p: any) => p.coin === qt.symbol)) throw new HttpError(409, "position_open");
+  const need = qt.margin * 1.02 + (qt.hedge === "spot" ? qt.notional * 1.01 : 0) + qt.fees.open;
+  if (need > Number(acct.available_to_spend)) throw new HttpError(409, "pacifica_low_balance");
+  const m = (await pac.markets())[qt.symbol], cur = settings.find((x: any) => x.symbol === qt.symbol);
+  const steps: any[] = [];
+  let agent: any = null;
+  if (b.auto === true) {
+    if (!pac.automation) throw new HttpError(503, "automation_off");
+    if (!(await agentOf(user))) {
+      agent = pac.newAgent();
+      steps.push(pac.step("/agent/bind", "bind_agent_wallet", { agent_wallet: agent.agent }, "Let Halley's guard key trade for this account (it cannot withdraw)"));
+    }
+  }
+  const amount = pac.roundDown(qt.qty, m.lot);
+  if (qt.hedge === "spot") {
+    const sp = qt.hedgeSpot!, base = qt.symbol, before = await spotBalance(user, base);
+    const s = pac.orderStep({ symbol: sp.symbol, amount, side: "bid", tick: (await pac.spotMarkets())[base].tick }, `Buy ${amount} ${base} spot (the hedge)`);
+    s.check = async () => {          // the perp leg goes out only once the hedge is really there
+      for (let i = 0; i < 4; i++) { if (await spotBalance(user, base) - before >= Number(amount) * 0.98) return; await new Promise(r => setTimeout(r, 800)); }
+      throw new Error("hedge_not_filled");
+    };
+    steps.push(s);
+  }
+  if (!m.isolatedOnly && !cur?.isolated) steps.push(pac.step("/account/margin", "update_margin_mode", { symbol: qt.symbol, is_isolated: true }, `Use isolated margin on ${qt.symbol}`));
+  if ((Number(cur?.leverage) || m.maxLeverage) !== qt.leverage) steps.push(pac.step("/account/leverage", "update_leverage", { symbol: qt.symbol, leverage: qt.leverage }, `Set ${qt.symbol} leverage to ${qt.leverage}×`));
+  steps.push(pac.orderStep({ symbol: qt.symbol, amount, side: qt.side === "short" ? "ask" : "bid", tick: m.tick }, `${qt.side === "short" ? "Sell" : "Buy"} ${amount} ${qt.symbol} perp (the funding leg)`));
+  const meta = { action: "carry_open", symbol: qt.symbol, side: qt.side, leverage: qt.leverage, amount: Number(amount), notionalUsd: qt.notional, mark: qt.mark, hedge: qt.hedge, auto: b.auto === true };
+  const ref = randomBytes(12).toString("hex");
+  for (const [k, v] of pacPending) if (v.exp < Date.now()) pacPending.delete(k);
+  pacPending.set(ref, { user, steps, exp: Date.now() + 85e3, meta, after: async () => {
+    if (agent) await q(`insert into agents (wallet, venue, agent, sealed) values ($1,'pacifica',$2,$3)
+      on conflict (wallet, venue) do update set agent = $2, sealed = $3, created_at = now(), revoked_at = null, guard = true`, [user, agent.agent, agent.sealed]);
+    let pos: any = null;
+    for (let k = 0; k < 4 && !pos; k++) { pos = (await pac.positions(user).catch(() => [])).find((p: any) => p.coin === qt.symbol); if (!pos) await new Promise(r => setTimeout(r, 700)); }
+    const [c] = await q(`insert into carries (wallet, symbol, side, hedge, qty, entry, leverage, margin, auto, quote) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id`,
+      [user, qt.symbol, qt.side, qt.hedge, Number(amount), pos?.entry ?? qt.mark, qt.leverage, pos?.collateralUsd ?? qt.margin, b.auto === true && pac.automation, JSON.stringify(qt)]);
+    return { carry: c.id };
+  } });
+  return { ref, steps: steps.map(s => ({ label: s.label, message: s.message })), summary: { ...meta, quote: qt }, builder: Boolean(pac.BUILDER_CODE) };
+}
+/** Closing steps for both legs: the perp first (it is the leg that can be liquidated), then the spot hedge. */
+async function carryCloseSteps(c: any) {
+  const [mk, spots, pos] = await Promise.all([pac.markets(), pac.spotMarkets(), pac.positions(c.wallet)]);
+  const m = mk[c.symbol], p = pos.find((x: any) => x.coin === c.symbol), steps: any[] = [];
+  if (p) steps.push(pac.orderStep({ symbol: c.symbol, amount: pac.roundDown(p.qty, m.lot), side: p.side === "long" ? "ask" : "bid", reduceOnly: true, tick: m.tick }, `Close the ${c.symbol} perp leg`));
+  if (c.hedge === "spot") {
+    const sp = spots[c.symbol], bal = await spotBalance(c.wallet, c.symbol);
+    const amt = sp ? pac.roundDown(Math.min(bal, c.qty * 1.001), sp.lot) : "0";
+    if (sp && Number(amt) * (p?.mark ?? c.entry) >= sp.minUsd) steps.push(pac.orderStep({ symbol: sp.symbol, amount: amt, side: "ask", tick: sp.tick, slippage: "2" }, `Sell ${amt} ${c.symbol} spot (the hedge)`));
+  }
+  return steps;
+}
+/** What the carry made, from the venue's own records: funding received, fees paid, the two legs' price results. */
+async function carryResult(c: any) {
+  const since = +new Date(c.opened_at) - 5e3, spotSym = c.symbol + "-USDC";
+  const [fund, trades, px] = await Promise.all([pac.accountFunding(c.wallet), pac.tradeHistory(c.wallet), pac.prices()]);
+  const funding = fund.filter((x: any) => x.symbol === c.symbol && Number(x.created_at) >= since).reduce((s: number, x: any) => s + Number(x.payout ?? x.amount ?? 0), 0);
+  const mine = trades.filter((t: any) => Number(t.created_at) >= since && (t.symbol === c.symbol || t.symbol === spotSym));
+  const fees = mine.reduce((s: number, t: any) => s + (Number(t.fee) || 0), 0);
+  const perpPnl = mine.filter((t: any) => t.symbol === c.symbol).reduce((s: number, t: any) => s + (Number(t.pnl) || 0) + (Number(t.fee) || 0), 0);
+  const spotPnl = mine.filter((t: any) => t.symbol === spotSym).reduce((s: number, t: any) => s + (String(t.side).includes("long") || t.side === "bid" ? -1 : 1) * Number(t.amount) * Number(t.price), 0);
+  const mark = px[c.symbol]?.mark ?? c.entry;
+  const open = c.status === "open";
+  const hedgeMove = c.hedge === "held" || open ? (c.side === "short" ? 1 : -1) * c.qty * (mark - c.entry) : spotPnl;
+  const perpMove = open ? (c.side === "short" ? -1 : 1) * c.qty * (mark - c.entry) : perpPnl;
+  return { funding, fees, perpMove, hedgeMove, net: funding - fees + perpMove + hedgeMove, hedgeEstimated: c.hedge === "held",
+    hours: ((c.closed_at ? +new Date(c.closed_at) : Date.now()) - +new Date(c.opened_at)) / 3600e3, source: "Pacifica trade and funding history" };
+}
+async function carryList(user: string) {
+  const rows = await q(`select * from carries where wallet = $1 order by id desc limit 20`, [user]);
+  const ag = await agentOf(user);
+  return { carries: await Promise.all(rows.map(async (c: any) => ({ id: c.id, symbol: c.symbol, side: c.side, hedge: c.hedge, qty: c.qty, entry: c.entry,
+    leverage: c.leverage, auto: c.auto, status: c.status, openedAt: c.opened_at, closedAt: c.closed_at, reason: c.reason, state: c.state,
+    result: c.status === "open" ? await carryResult(c).catch(() => null) : c.result }))),
+    agent: ag ? { address: ag.agent, guard: ag.guard } : null, automation: pac.automation };
+}
+async function carryClosePrepare(user: string, b: any) {
+  const [c] = await q(`select * from carries where id = $1 and wallet = $2 and status = 'open'`, [Number(b.id), user]);
+  if (!c) throw new HttpError(404, "no_carry");
+  const steps = await carryCloseSteps(c);
+  const meta = { action: "carry_close", symbol: c.symbol, carry: c.id };
+  const ref = randomBytes(12).toString("hex");
+  pacPending.set(ref, { user, steps, exp: Date.now() + 85e3, meta, after: async () => { await carryFinish(c, "closed_by_user"); return { carry: c.id }; } });
+  if (!steps.length) { pacPending.delete(ref); await carryFinish(c, "nothing_left"); return { ref: null, steps: [], summary: meta, closed: true }; }
+  return { ref, steps: steps.map(s => ({ label: s.label, message: s.message })), summary: meta };
+}
+async function carryFinish(c: any, reason: string, status = "closed") {
+  await q(`update carries set status = $2, closed_at = now(), reason = $3 where id = $1 and status = 'open'`, [c.id, status, reason]);
+  const [row] = await q(`select * from carries where id = $1`, [c.id]);
+  const r = await carryResult(row).catch(() => null);
+  if (r) await q(`update carries set result = $2 where id = $1`, [c.id, JSON.stringify(r)]);
+  await q(`insert into venue_actions (wallet, venue, action, symbol, side, meta) values ($1,'pacifica','carry_close',$2,$3,$4)`, [c.wallet, c.symbol, c.side, JSON.stringify({ carry: c.id, reason, result: r })]).catch(() => {});
+  cache.delete("pos:" + c.wallet); cache.delete("prof:" + c.wallet);
+  return r;
+}
+/** Run steps with the user's agent key. Used by the guard and by the buttons in Telegram alerts. */
+async function runAgent(wallet: string, steps: any[]) {
+  const ag = await agentOf(wallet);
+  if (!ag) throw new HttpError(409, "no_agent");
+  for (const s of steps) await pac.relayAgent(wallet, ag.agent, ag.sealed, s);
+}
+/** One carry, one minute: price the chance the perp leg is liquidated, then hold, defend, or close both legs. */
+async function carryCheck(c: any) {
+  const [pos, px, hist, acct] = await Promise.all([pac.positions(c.wallet), pac.prices(), pac.fundingHistory(c.symbol), pac.account(c.wallet).catch(() => null)]);
+  const p = pos.find((x: any) => x.coin === c.symbol);
+  if (!p) return { act: "broken" as const };
+  const mark = p.mark ?? px[c.symbol]?.mark, liq = Number(p.liquidationPrice);
+  const a = await assetInfo("c:" + c.symbol), A: Asset = { ...a, price: mark };
+  const [t4, t24] = liq > 0 ? await Promise.all([touchSafe(A, liq, 4), touchSafe(A, liq, 24)]) : [0, 0];
+  const sgn = c.side === "short" ? 1 : -1, avg24 = mean(hist.slice(0, 24).map((x: any) => x.rate)) ?? px[c.symbol]?.nextFunding ?? 0;
+  const earn = Math.min(avg24 * sgn, (px[c.symbol]?.nextFunding ?? avg24) * sgn);
+  const notional = p.qty * mark, taker = Number(acct?.taker_fee) || 0.0004, exitFees = notional * taker * (c.hedge === "spot" ? 2 : 1);
+  const r = await carryResult(c).catch(() => null);
+  const st: any = { at: new Date().toISOString(), mark, liq, t4, t24, earnHourly: earn, exitFees, net: r?.net ?? null, funding: r?.funding ?? null, fees: r?.fees ?? null };
+  if ((t4 ?? 0) > CARRY.close4h) return { act: "close" as const, why: "liquidation_near", st, p };
+  if (earn < 0 && (notional * -earn * 24 > exitFees || (r && r.net - exitFees > 0)))
+    return { act: "close" as const, why: r && r.net - exitFees > 0 ? "lock_profit" : "funding_turned", st, p };
+  if ((t24 ?? 0) > CARRY.defend24h) {
+    // the margin that brings the perp leg back to the engine's safe leverage over a day, with a buffer
+    const r24 = await riskOf(A, c.side, mark, Math.max(1, p.leverage || c.leverage), 24, undefined, CARRY.maxRisk).catch(() => null);
+    const safeLev = Math.max(1, Math.floor((r24?.maxLeverage ?? 1) * 0.8));
+    const add = notional / safeLev - p.collateralUsd, avail = Number(acct?.available_to_spend) || 0;
+    if (add > 0 && avail >= add) return { act: "margin" as const, usd: Math.ceil(add * 100) / 100, safeLev, st, p };
+    const keep = Math.max(0, ((p.collateralUsd + Math.max(0, avail - 1)) * safeLev) / mark);
+    return { act: "cut" as const, keepQty: keep, safeLev, st, p };
+  }
+  return { act: "hold" as const, st, p };
+}
+const CARRY_WHY: Record<string, string> = {
+  liquidation_near: "the chance the perp leg is liquidated in 4 hours went over 5%",
+  funding_turned: "funding turned against the position and a day of it would cost more than closing",
+  lock_profit: "funding turned, and closing now keeps the profit made so far",
+  short_gone: "the perp leg is gone (liquidated or closed outside Halley)",
+};
+async function carryApply(c: any, d: any, via: "auto" | "button") {
+  const m = (await pac.markets())[c.symbol];
+  if (d.act === "close") {
+    await runAgent(c.wallet, await carryCloseSteps(c));
+    await carryFinish(c, d.why);
+    return `closed both legs: ${CARRY_WHY[d.why] ?? d.why}`;
+  }
+  if (d.act === "margin") {
+    await runAgent(c.wallet, [pac.step("/positions/add_isolated_margin", "add_isolated_margin", { symbol: c.symbol, amount: d.usd.toFixed(6) }, "")]);
+    await q(`insert into venue_actions (wallet, venue, action, symbol, amount, meta) values ($1,'pacifica','guard_margin',$2,$3,$4)`, [c.wallet, c.symbol, d.usd, JSON.stringify({ carry: c.id, via })]);
+    return `added ${d.usd.toFixed(2)} USDC margin to the perp leg (back to ${d.safeLev}×)`;
+  }
+  if (d.act === "cut") {
+    const cut = d.p.qty - d.keepQty;
+    const amt = pac.roundDown(Math.min(d.p.qty, cut + m.lot), m.lot);
+    const steps = [pac.orderStep({ symbol: c.symbol, amount: amt, side: d.p.side === "long" ? "ask" : "bid", reduceOnly: true, tick: m.tick }, "")];
+    if (c.hedge === "spot") { const sp = (await pac.spotMarkets())[c.symbol]; if (sp && Number(amt) * d.st.mark >= sp.minUsd) steps.push(pac.orderStep({ symbol: sp.symbol, amount: pac.roundDown(Number(amt), sp.lot), side: "ask", tick: sp.tick, slippage: "2" }, "")); }
+    await runAgent(c.wallet, steps);
+    const left = Math.max(0, c.qty - Number(amt));
+    await q(`update carries set qty = $2 where id = $1`, [c.id, left]);
+    if (left * d.st.mark < m.minUsd) await carryFinish(c, "liquidation_near");
+    return `cut both legs by ${amt} ${c.symbol}${c.hedge === "held" ? " on Pacifica; cut your hedge elsewhere by the same amount" : ""}`;
+  }
+  return "";
+}
+let carrying = false;
+async function carryTick() {
+  if (carrying || !pool) return; carrying = true;
+  try {
+    const rows = await q(`select * from carries where status = 'open' order by id limit 50`);
+    for (const c of rows) {
+      let d: any;
+      try { d = await carryCheck(c); } catch (e: any) { console.error("carry check", c.id, e?.message); continue; }
+      if (d.act === "broken") {
+        let note = "";
+        if (c.hedge === "spot" && c.auto) { try { await runAgent(c.wallet, await carryCloseSteps(c)); note = " Halley sold the spot hedge."; } catch { note = " Sell the spot hedge now."; } }
+        else note = c.hedge === "held" ? " Your hedge elsewhere is now a naked position: close it." : " Sell the spot hedge now.";
+        await carryFinish(c, "short_gone", "broken");
+        await alertOwner(c.wallet, "carry", `<b>Carry ${hx(c.symbol)}: the perp leg is gone</b>\nIt was liquidated or closed outside Halley.${note}`).catch(() => {});
+        continue;
+      }
+      const prev = c.state ?? {};
+      await q(`update carries set state = $2 where id = $1`, [c.id, JSON.stringify({ ...d.st, act: d.act, alerted: prev.alerted ?? null })]);
+      if (d.act === "hold") continue;
+      const key = d.act + ":" + (d.why ?? ""), recent = prev.alerted?.key === key && Date.now() - Date.parse(prev.alerted.at) < 2 * 3600e3;
+      if (c.auto && await agentOf(c.wallet)) {
+        try {
+          const done = await carryApply(c, d, "auto");
+          await alertOwner(c.wallet, "carry", `<b>Carry ${hx(c.symbol)}: guard acted</b>\nHalley ${hx(done)}.\nChance of liquidation: 4h ${pc(d.st.t4)}, 24h ${pc(d.st.t24)}.`).catch(() => {});
+        } catch (e: any) { console.error("carry apply", c.id, e?.message); if (!recent) await alertOwner(c.wallet, "carry", `<b>Carry ${hx(c.symbol)}: guard could not act</b>\nThe venue refused (${hx(String(e?.detail ?? e?.message).slice(0, 80))}). Open Halley to act yourself.`).catch(() => {}); }
+        continue;
+      }
+      if (recent) continue;
+      const what = d.act === "close" ? `Close both legs: ${CARRY_WHY[d.why]}.` : d.act === "margin" ? `Add ${d.usd.toFixed(2)} USDC margin to the perp leg.` : `Cut both legs to ${d.keepQty.toFixed(2)} ${c.symbol}.`;
+      const keyed = pac.automation && await agentOf(c.wallet).catch(() => null);
+      await alertOwner(c.wallet, "carry", `<b>Carry ${hx(c.symbol)}: act now</b>\n${hx(what)}\nChance the perp leg is liquidated: 4h ${pc(d.st.t4)}, 24h ${pc(d.st.t24)}.`, undefined,
+        keyed ? [{ text: d.act === "close" ? "Close both legs" : "Do it", callback_data: `c:${c.id}:${d.act === "close" ? "close" : "do"}` }] : [{ text: "Open in Halley", url: `${SITE()}/app#funding` }]).catch(() => {});
+      await q(`update carries set state = jsonb_set(coalesce(state,'{}'), '{alerted}', $2::jsonb) where id = $1`, [c.id, JSON.stringify({ key, at: new Date().toISOString() })]);
+    }
+  } finally { carrying = false; }
+}
+
+/* ---------------- guard for ordinary positions: with an agent key, keep every Pacifica position under the limit ---------------- */
+async function guardDecision(wallet: string, sym: string) {
+  const pos = (await pac.positions(wallet)).find((p: any) => p.coin === sym);
+  if (!pos) throw new HttpError(404, "no_position");
+  const card: any = await positionCard(pos);
+  if (!card.plan || card.plan.safe) return { act: "hold" as const, card };
+  const acct = await pac.account(wallet).catch(() => null), avail = Number(acct?.available_to_spend) || 0;
+  const add = Math.ceil(Number(card.plan.addCollateralUsd) * 1.02 * 100) / 100;
+  if (pos.marginType === "isolated" && add > 0 && avail >= add) return { act: "margin" as const, usd: add, card, pos };
+  return { act: "cut" as const, toUsd: card.plan.cutSizeToUsd, card, pos };
+}
+async function guardApply(wallet: string, sym: string, via: string) {
+  const d: any = await guardDecision(wallet, sym);
+  if (d.act === "hold") return "already under the limit";
+  const m = (await pac.markets())[sym];
+  if (d.act === "margin") {
+    await runAgent(wallet, [pac.step("/positions/add_isolated_margin", "add_isolated_margin", { symbol: sym, amount: d.usd.toFixed(6) }, "")]);
+    await q(`insert into venue_actions (wallet, venue, action, symbol, amount, meta) values ($1,'pacifica','guard_margin',$2,$3,$4)`, [wallet, sym, d.usd, JSON.stringify({ via })]);
+    cache.delete("pos:" + wallet);
+    return `added ${d.usd.toFixed(2)} USDC margin to ${sym}`;
+  }
+  const cutQty = d.pos.qty * (1 - d.toUsd / d.pos.sizeUsd), amt = pac.roundDown(Math.min(d.pos.qty, cutQty + m.lot), m.lot);
+  if (!(Number(amt) > 0)) return "nothing to cut";
+  await runAgent(wallet, [pac.orderStep({ symbol: sym, amount: amt, side: d.pos.side === "long" ? "ask" : "bid", reduceOnly: true, tick: m.tick }, "")]);
+  await q(`insert into venue_actions (wallet, venue, action, symbol, amount, meta) values ($1,'pacifica','guard_cut',$2,$3,$4)`, [wallet, sym, Number(amt), JSON.stringify({ via })]);
+  cache.delete("pos:" + wallet);
+  return `cut ${sym} by ${amt} to the safe size`;
+}
+let guarding = false;
+async function guardTick() {
+  if (guarding || !pool || !pac.automation) return; guarding = true;
+  try {
+    const ags = await q(`select wallet from agents where venue = 'pacifica' and revoked_at is null and guard`);
+    for (const { wallet } of ags) {
+      const carried = new Set((await q(`select symbol from carries where wallet = $1 and status = 'open'`, [wallet])).map((r: any) => r.symbol));
+      const pos = await pac.positions(wallet).catch(() => []);
+      for (const p of pos) {
+        if (carried.has(p.coin)) continue;   // carries have their own guard
+        try {
+          const done = await guardApply(wallet, p.coin, "auto");
+          if (!/^already|^nothing/.test(done)) await alertOwner(wallet, "guard", `<b>Guard acted on ${hx(p.coin)} ${p.side}</b>\nHalley ${hx(done)}: the chance of liquidation in 24 hours was over ${MAX_RISK * 100}%.`).catch(() => {});
+        } catch (e: any) { console.error("guard", wallet.slice(0, 6), p.coin, e?.message); }
+      }
+    }
+  } finally { guarding = false; }
+}
+const setGuard = (user: string, on: boolean) => q(`update agents set guard = $2 where wallet = $1 and venue = 'pacifica'`, [user, on]);
+async function agentPrepare(user: string, b: any) {
+  if (!pac.automation) throw new HttpError(503, "automation_off");
+  const ref = randomBytes(12).toString("hex");
+  if (b.action === "revoke") {
+    const ag = await agentOf(user);
+    if (!ag) throw new HttpError(404, "no_agent");
+    const steps = [pac.step("/agent/revoke", "revoke_agent_wallet", { agent_wallet: ag.agent }, "Revoke Halley's guard key")];
+    pacPending.set(ref, { user, steps, exp: Date.now() + 85e3, meta: { action: "agent_revoke" }, after: async () => {
+      await q(`update agents set revoked_at = now(), sealed = '' where wallet = $1 and venue = 'pacifica'`, [user]);
+      await q(`update carries set auto = false where wallet = $1 and status = 'open'`, [user]);
+      return { agent: null };
+    } });
+    return { ref, steps: steps.map(s => ({ label: s.label, message: s.message })), summary: { action: "agent_revoke" } };
+  }
+  if (await agentOf(user)) throw new HttpError(409, "agent_exists");
+  const ag = pac.newAgent();
+  const steps = [pac.step("/agent/bind", "bind_agent_wallet", { agent_wallet: ag.agent }, "Let Halley's guard key cut, close and add margin (it cannot withdraw)")];
+  pacPending.set(ref, { user, steps, exp: Date.now() + 85e3, meta: { action: "agent_bind" }, after: async () => {
+    await q(`insert into agents (wallet, venue, agent, sealed) values ($1,'pacifica',$2,$3)
+      on conflict (wallet, venue) do update set agent = $2, sealed = $3, created_at = now(), revoked_at = null, guard = true`, [user, ag.agent, ag.sealed]);
+    return { agent: ag.agent };
+  } });
+  return { ref, steps: steps.map(s => ({ label: s.label, message: s.message })), summary: { action: "agent_bind", agent: ag.agent } };
 }
 
 /* ---------------- path extremes for touch markets (settlement) ---------------- */
@@ -954,6 +1338,54 @@ async function court(wallet: string | null) {
   return { wallet, n: bets.length, staked, paid, verdict, bets: bets.slice(0, 40) };
 }
 
+/* court on real trades: the wallet's Pacifica fills, paired into round trips, judged by the engine against the market */
+async function closesByDay(sym: string): Promise<Record<string, number>> {
+  return cached("cgday:" + sym, 6 * 3600e3, async () => {
+    const { id } = await cgCoin(sym);
+    const j = await cg(`/coins/${id}/market_chart?vs_currency=usd&days=365&interval=daily`);
+    const out: Record<string, number> = {};
+    for (const [t, v] of j.prices ?? []) if (Number(v) > 0) out[new Date(t).toISOString().slice(0, 10)] = Number(v);
+    return out;
+  });
+}
+function roundTrips(fills: any[]) {
+  const open: Record<string, { side: string; qty: number; px: number; at: number }[]> = {}, out: any[] = [];
+  for (const f of [...fills].sort((a, b) => a.created_at - b.created_at)) {
+    const sym = String(f.symbol); if (sym.includes("-")) continue;               // perps only
+    const [kind, side] = String(f.side).split("_"), qty = Number(f.amount), px = Number(f.price), at = Number(f.created_at);
+    if (!(qty > 0 && px > 0) || !side) continue;
+    const book = (open[sym] ??= []);
+    if (kind === "open") { book.push({ side, qty, px, at }); continue; }
+    let left = qty;
+    while (left > 1e-12 && book.length) {
+      const o = book[0], t = Math.min(left, o.qty);
+      out.push({ asset: sym, side: o.side, qty: t, entry: o.px, exit: px, entryAt: o.at, exitAt: at, pnl: (o.side === "long" ? 1 : -1) * t * (px - o.px) });
+      o.qty -= t; left -= t; if (o.qty <= 1e-12) book.shift();
+    }
+  }
+  return out;
+}
+async function courtTrades(wallet: string) {
+  const fills = await pac.tradeHistory(wallet);
+  const trips = roundTrips(fills);
+  const day = (t: number) => new Date(t).toISOString().slice(0, 10);
+  // the engine judges by day: a trade opened and closed on the same day has no daily move to compare with the market
+  const judged = trips.filter(t => day(t.entryAt) < day(t.exitAt));
+  const fees = fills.reduce((a: number, f: any) => a + (Number(f.fee) || 0), 0), pnl = trips.reduce((a, t) => a + t.pnl, 0);
+  let verdict: any = null;
+  if (judged.length) {
+    const assets = [...new Set(judged.map(t => t.asset))].slice(0, 59);
+    const closes: Record<string, Record<string, number>> = { market: await closesByDay("BTC") };
+    for (const a of assets) closes[a] = await closesByDay(a).catch(() => ({}));
+    const trades = judged.filter(t => closes[t.asset] && Object.keys(closes[t.asset]).length).slice(0, 2000)
+      .map(t => ({ asset: t.asset, side: t.side, entryDay: day(t.entryAt), exitDay: day(t.exitAt), entry: t.entry, exit: t.exit }));
+    verdict = trades.length ? (await engine("/v1/court/trades", { trades, closes })) ?? { verdict: "ENGINE_OFF" } : null;
+  }
+  return { wallet, venue: "pacifica", network: "testnet", fills: fills.length, trips: trips.length, judged: judged.length, pnl, fees, verdict,
+    trades: trips.slice(-30).reverse().map(t => ({ ...t, entryAt: new Date(t.entryAt).toISOString(), exitAt: new Date(t.exitAt).toISOString() })),
+    benchmark: "BTC, CoinGecko daily closes" };
+}
+
 /* track record: what we priced against what happened */
 async function record() {
   const rows = await q(`select fair, outcome from markets where outcome is not null`);
@@ -1118,6 +1550,18 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
     case "/api/pacifica": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await pacState(me), { "cache-control": "no-store" }); }
     case "/api/pacifica/fund": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await pacFund(me)); }
     case "/api/pacifica/prepare": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await pacPrepare(me, await body(req))); }
+    case "/api/pacifica/levels": return send(res, 200, await pacLevels(Object.fromEntries(q.entries())));
+    case "/api/court/trades": { const me = sessionOf(req); const w = String(q.get("wallet") ?? me ?? "");
+      if (!venues.SOL.test(w)) throw new HttpError(400, "bad_address");
+      return send(res, 200, await cached("ctr:" + w, 60e3, () => courtTrades(w))); }
+    case "/api/carry/quote": { const me = sessionOf(req); const b = Object.fromEntries(q.entries());
+      return send(res, 200, await cached(`cq:${b.symbol}:${b.usd}:${b.days}:${b.hedge}:${me ?? ""}`, 60e3, () => carryQuote(me, b)), { "cache-control": "no-store" }); }
+    case "/api/carry": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await carryList(me), { "cache-control": "no-store" }); }
+    case "/api/carry/prepare": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await carryPrepare(me, await body(req))); }
+    case "/api/carry/close": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await carryClosePrepare(me, await body(req))); }
+    case "/api/agent/prepare": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await agentPrepare(me, await body(req))); }
+    case "/api/agent/guard": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed");
+      const b = await body(req); await setGuard(me, b.on === true); return send(res, 200, await carryList(me)); }
     case "/api/pacifica/submit": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await pacSubmit(me, await body(req))); }
     case "/api/trade": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await prepareTrade(me, await body(req))); }
     case "/api/submit": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await submitTrade(me, await body(req))); }
@@ -1344,8 +1788,8 @@ async function pollTelegram() {
   let offset = 0;
   for (;;) {
     try {
-      const ups = await tg("getUpdates", { offset, timeout: 25, allowed_updates: ["message"] }, 35e3);
-      for (const u of ups) { offset = u.update_id + 1; if (u.message) await onMessage(u.message); }
+      const ups = await tg("getUpdates", { offset, timeout: 25, allowed_updates: ["message", "callback_query"] }, 35e3);
+      for (const u of ups) { offset = u.update_id + 1; if (u.message) await onMessage(u.message); if (u.callback_query) await onCallback(u.callback_query); }
     } catch (e: any) { if (!/_409$/.test(e?.message)) console.error("tg poll", e?.message); await new Promise(r => setTimeout(r, 5e3)); }
   }
 }
@@ -1624,11 +2068,50 @@ async function acctRow(owner: string) {
   return a;
 }
 const plain = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
-/** One alert: into the feed always; to Telegram when the wallet linked it and kept Telegram on. */
-async function alertOwner(owner: string, kind: string, html: string, address?: string) {
+/** One alert: into the feed always; to Telegram when the wallet linked it and kept Telegram on. `buttons` act from the alert. */
+async function alertOwner(owner: string, kind: string, html: string, address?: string, buttons?: any[]) {
   await q(`insert into alerts (owner, kind, address, text) values ($1,$2,$3,$4)`, [owner, kind, address ?? null, plain(html).slice(0, 2000)]);
   const [a] = await q(`select tg_user, settings from accounts where address = $1`, [owner]);
-  if (TG && a?.tg_user && (a.settings?.telegram ?? true)) await say(a.tg_user, html, address).catch(e => console.error("tg acct", e?.message));
+  if (TG && a?.tg_user && (a.settings?.telegram ?? true)) {
+    const rows = [...(buttons?.length ? [buttons] : []), [{ text: address ? "Open wallet in Halley" : "Open Halley", web_app: { url: APP_URL(address) } }]];
+    await tg("sendMessage", { chat_id: a.tg_user, text: html, parse_mode: "HTML", disable_web_page_preview: true, reply_markup: { inline_keyboard: rows } })
+      .catch(e => console.error("tg acct", e?.message));
+  }
+}
+/** Buttons that act straight from an alert: only for the owner's own Pacifica position, and only with a guard key on file. */
+async function actButtons(owner: string, address: string, p?: any) {
+  if (!p || p.venue !== "pacifica" || owner !== address || !pac.automation || !(await agentOf(owner).catch(() => null))) return undefined;
+  return [{ text: `Make ${p.coin} safe`, callback_data: `g:${p.coin}:safe` }, { text: `Close ${p.coin}`, callback_data: `g:${p.coin}:close` }];
+}
+/** A button pressed under an alert: the Telegram user must be linked to the account that owns the position. */
+async function onCallback(cq: any) {
+  const [kind, sym, act] = String(cq.data ?? "").split(":");
+  let text = "Done";
+  try {
+    const [acc] = await q(`select address from accounts where tg_user = $1`, [cq.from?.id]);
+    if (!acc) throw new HttpError(403, "not_linked");
+    const w = acc.address, symbol = cleanSym(sym);
+    if (kind === "g" && act === "safe") text = "Halley " + await guardApply(w, symbol, "telegram");
+    else if (kind === "g" && act === "close") {
+      const [c] = await q(`select * from carries where wallet = $1 and symbol = $2 and status = 'open'`, [w, symbol]);
+      if (c) { await runAgent(w, await carryCloseSteps(c)); await carryFinish(c, "closed_by_user"); text = `Closed both legs of the ${symbol} carry`; }
+      else {
+        const p = (await pac.positions(w)).find((x: any) => x.coin === symbol), m = (await pac.markets())[symbol];
+        if (!p) throw new HttpError(404, "no_position");
+        await runAgent(w, [pac.orderStep({ symbol, amount: pac.roundDown(p.qty, m.lot), side: p.side === "long" ? "ask" : "bid", reduceOnly: true, tick: m.tick }, "")]);
+        await q(`insert into venue_actions (wallet, venue, action, symbol, amount, meta) values ($1,'pacifica','close',$2,$3,$4)`, [w, symbol, p.qty, JSON.stringify({ via: "telegram" })]);
+        text = `Closed ${symbol}`;
+      }
+      cache.delete("pos:" + w);
+    } else if (kind === "c") {
+      const [c] = await q(`select * from carries where id = $1 and wallet = $2 and status = 'open'`, [Number(sym), w]);
+      if (!c) throw new HttpError(404, "no_carry");
+      const d: any = await carryCheck(c);
+      text = d.act === "hold" || d.act === "broken" ? "Nothing to do now: the carry is under the limit" : "Halley " + await carryApply(c, act === "close" ? { ...d, act: "close", why: d.why ?? "closed_by_user" } : d, "button");
+    }
+  } catch (e: any) { text = e?.message === "no_agent" ? "No guard key: act in the app" : "Could not act: " + String(e?.detail ?? e?.message).slice(0, 120); }
+  await tg("answerCallbackQuery", { callback_query_id: cq.id, text: text.slice(0, 190), show_alert: true }).catch(() => {});
+  if (cq.message?.chat?.id) await tg("sendMessage", { chat_id: cq.message.chat.id, text: hx(text) , parse_mode: "HTML" }).catch(() => {});
 }
 async function accountView(owner: string) {
   const a = await acctRow(owner);
@@ -1805,14 +2288,14 @@ async function linkTelegram(token: string, chat: number) {
 }
 /** The same diff the bot uses, as a list of alerts. */
 function diffAlerts(prev: any, r: any, s: any) {
-  const now = stateOf(r), msgs: { kind: string; html: string }[] = [], k = HZ.indexOf(s.horizon);
+  const now = stateOf(r), msgs: { kind: string; html: string; p?: any }[] = [], k = HZ.indexOf(s.horizon);
   const tOf = (x: any) => Array.isArray(x?.t) ? x.t[k] : x?.t24 ?? null;
   for (const p of r.positions) {
     const key = posKey(p), was = prev[key], t = tOf(now[key]);
     if (!was) { if (s.openClose) msgs.push({ kind: "open", html: `<b>New position</b>\n${posLine(p, s.horizon)}${planLine(p)}` }); continue; }
-    if (now[key].past && !was.past) { msgs.push({ kind: "past", html: `<b>At or past liquidation</b>\n${posLine(p, s.horizon)}` }); continue; }
+    if (now[key].past && !was.past) { msgs.push({ kind: "past", p, html: `<b>At or past liquidation</b>\n${posLine(p, s.horizon)}` }); continue; }
     const lv = levelOf(t, s.thresholds), lw = levelOf(tOf(was), s.thresholds);
-    if (lv > lw) msgs.push({ kind: "up", html: `<b>Risk up</b>: chance of liquidation in ${hzName(s.horizon)} ${pc(tOf(was))} → <b>${pc(t)}</b>\n${posLine(p, s.horizon)}${planLine(p)}` });
+    if (lv > lw) msgs.push({ kind: "up", p, html: `<b>Risk up</b>: chance of liquidation in ${hzName(s.horizon)} ${pc(tOf(was))} → <b>${pc(t)}</b>\n${posLine(p, s.horizon)}${planLine(p)}` });
     else if (s.riskDown && lv === 0 && lw > 0) msgs.push({ kind: "down", html: `<b>Risk down</b> under ${s.thresholds[0]}%\n${posLine(p, s.horizon)}` });
   }
   if (s.openClose) for (const key of Object.keys(prev)) if (!now[key]) msgs.push({ kind: "closed", html: `<b>Closed or liquidated</b>: ${hx(prev[key].name)}` });
@@ -1830,7 +2313,7 @@ async function acctWatchTick() {
       let r: any;
       try { r = await report(w.address); } catch { continue; }
       const { now, msgs } = diffAlerts(w.state ?? {}, r, s);
-      if (s.alerts && !quietNow(s)) for (const m of msgs) await alertOwner(w.owner, m.kind, `${hx(shortA(w.address))}\n${m.html}`, w.address);
+      if (s.alerts && !quietNow(s)) for (const m of msgs) await alertOwner(w.owner, m.kind, `${hx(shortA(w.address))}\n${m.html}`, w.address, await actButtons(w.owner, w.address, m.p));
       await q(`update acct_watches set checked_at = now(), state = $2 where id = $1`, [w.id, JSON.stringify(now)]);
     }
   } finally { acctWatching = false; }
@@ -1876,3 +2359,5 @@ async function reclaimDue() {
   } finally { reclaiming = false; }
 }
 setInterval(() => reclaimDue().catch(e => console.error("reclaim", e?.message)), 60e3);   // keep the maker wallet funded
+setInterval(() => carryTick().catch(e => console.error("carry", e?.message)), 60e3);    // carries: liquidation chance, funding, fees
+setInterval(() => guardTick().catch(e => console.error("guard", e?.message)), 120e3);   // positions with a guard key

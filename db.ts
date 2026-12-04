@@ -146,4 +146,37 @@ export async function migrate() {
     at timestamptz not null default now()
   )`);
   await q(`create index if not exists venue_actions_wallet on venue_actions (wallet, id desc)`);
+  // agent wallets: a venue key the user authorised to manage (never withdraw) their account; sealed, server-side only
+  await q(`create table if not exists agents (
+    wallet text not null,
+    venue text not null,
+    agent text not null,
+    sealed text not null,
+    guard boolean not null default true,
+    created_at timestamptz not null default now(),
+    revoked_at timestamptz,
+    primary key (wallet, venue)
+  )`);
+  // carry: a funding leg on a perp plus a hedge leg, watched as one position until both legs are closed
+  await q(`create table if not exists carries (
+    id serial primary key,
+    wallet text not null,
+    venue text not null default 'pacifica',
+    symbol text not null,
+    side text not null,
+    hedge text not null,
+    qty double precision not null,
+    entry double precision not null,
+    leverage double precision not null,
+    margin double precision not null,
+    auto boolean not null default false,
+    status text not null default 'open',
+    opened_at timestamptz not null default now(),
+    closed_at timestamptz,
+    reason text,
+    quote jsonb,
+    state jsonb,
+    result jsonb
+  )`);
+  await q(`create index if not exists carries_open on carries (status, wallet)`);
 }

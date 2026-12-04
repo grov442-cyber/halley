@@ -869,3 +869,43 @@ body.app #account>.sh .ac-bal{flex-wrap:wrap}
 .pc-act{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
 .pc-act .t3{flex:1 1 100%;font-size:12px}
 @media (min-width:700px){.pc-act .t3{flex:1 1 auto}}
+/* check and open: risk sizing, insured trade, limit odds */
+.ck-opt{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.ck-opt .amt{flex:0 1 300px}
+.ck-odds{grid-column:1/-1;font-size:12px}
+.ck-odds:empty{display:none}
+/* earn funding */
+.fu{display:grid;grid-template-columns:minmax(0,400px) minmax(0,1fr);margin-top:8px}
+.fu-form{padding:20px;display:grid;gap:14px;align-content:start;border-right:1px solid var(--line)}
+.fu-out{padding:20px;display:grid;gap:12px;align-content:start;min-width:0}
+.fu-v{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+.fu-v b{font-size:15px;font-weight:500}
+.fu-v.ok b{color:var(--acc-text)}
+.fu-big{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:12px}
+.fu-big .k{font-size:12px;color:var(--ink-3)}.fu-big .v{font-size:20px;line-height:28px;margin-top:2px}
+.fu-big .v.big{font-size:40px;line-height:46px;font-weight:500;letter-spacing:-.03em;color:var(--acc-text)}
+.fu-out .facts{padding:0}
+.fu-out .facts div{height:auto;min-height:36px;gap:16px}
+.fu-out .facts div span:last-child{text-align:right}
+.fu-hedge{margin:0;font-size:13px;line-height:19px}
+.fu-go{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.fu-list{margin-top:12px}
+.fu-list:empty{display:none}
+.fu-empty{padding:0 20px 16px}
+.fu-row{padding:12px 20px;border-top:1px solid var(--line)}
+.fu-rh{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fu-rh .sp{flex:1}
+.fu-rm{margin-top:6px;font-size:12px;line-height:18px}
+/* pacifica account */
+.tr-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:8px}
+.tr-grid .panel{padding-bottom:14px;min-width:0}
+.tr-grid .facts div{gap:16px}
+.tr-p{margin:0;padding:4px 20px 10px;font-size:13px;line-height:19px}
+.tr-act{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:8px 20px 0}
+.tr-o{display:flex;align-items:center;gap:12px;justify-content:space-between;padding:8px 20px;border-top:1px solid var(--line);font-size:13px}
+@media (max-width:900px){.fu,.tr-grid{grid-template-columns:1fr}.fu-form{border-right:0;border-bottom:1px solid var(--line)}.fu-big{grid-template-columns:1fr 1fr}}
+.how.how-4{grid-template-columns:repeat(4,1fr)}
+@media (max-width:900px){.how.how-4{grid-template-columns:1fr 1fr}}
+#carry .sh{align-items:flex-end}
+@media (max-width:720px){.how.how-4{grid-template-columns:1fr}}
+@media (max-width:1080px){.fu{grid-template-columns:1fr}.fu-form{border-right:0;border-bottom:1px solid var(--line)}}

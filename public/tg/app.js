@@ -195,7 +195,7 @@ async function loadPositions() {
 }
 const defTerm = p => (p.policies.find(x => x.fair != null && x.fair >= .01) ?? { hours: 24 }).hours;
 function renderPositions() {
-  const r = S.pos, venue = r.venues.map(v => v === 'jupiter' ? 'Jupiter Perps' : 'Hyperliquid').join(', ');
+  const r = S.pos, venue = r.venues.map(v => ({ jupiter: 'Jupiter Perps', hyperliquid: 'Hyperliquid', pacifica: 'Pacifica testnet' })[v] ?? v).join(', ');
   const head = `<div class="whead t3"><span>${r.positions.length} open on ${esc(venue)} · ${new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span><button id="rmW">Stop watching</button></div>`;
   $('#posOut').innerHTML = head + (r.positions.length ? r.positions.map(card).join('') : `<div class="card empty"><div class="ic">${ICON.wallet}</div><b>No open positions</b><span class="t3">You will get a signal when one opens.</span></div>`);
   animateIn($('#posOut'));

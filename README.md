@@ -1,14 +1,15 @@
 # Halley
 
-**Know the odds of your liquidation. Insure it before it happens.**
+**Know the odds of your liquidation. Then trade, insure and earn on them.**
 
 Live: **https://halley.live** · Telegram: **[@HalleyLive_bot](https://t.me/HalleyLive_bot)** · Solana devnet, test funds only.
 
-Halley is for perp traders on Jupiter Perps and Hyperliquid. Paste a wallet and Halley reads its open positions from
-the venue, gives each one the chance its liquidation price is touched in the next 4 hours, day and week, says what
-leverage would keep that chance under 5% a day, and lets you insure the liquidation in one tap as a market on Solana.
-Underwriters can take the other side where the crowd overpays. Every number Halley gives is logged and scored
-against what the price did, in public.
+Halley is a risk layer for perp traders on Solana. Paste a wallet and Halley reads its open positions (Jupiter Perps,
+Pacifica, Hyperliquid), gives each one the chance its liquidation price is touched in the next 4 hours, day and week,
+and says what leverage would keep that chance under 5% a day. Then it acts on that number: it opens trades on Pacifica
+at a safe leverage, sized by the dollars at the stop; insures the liquidation in one tap as a market on Solana; earns
+funding with a hedged carry whose perp leg a guard keeps away from liquidation; and judges, after the fact, whether
+your trades were skill or the market. Every number Halley gives is logged and scored against what the price did, in public.
 
 Halley never says where price goes. It prices the one thing that ends a leveraged trade.
 
@@ -21,13 +22,20 @@ Halley never says where price goes. It prices the one thing that ends a leverage
 | A trader with an open perp | Pastes a Solana (Jupiter Perps) or 0x (Hyperliquid) address. Nothing to connect or sign. | Per position: liquidation price, distance, chance of a touch in 4h / 24h / 7d, the safe leverage, and a plan (add this much margin, or cut size to this) when it is over the limit. |
 | A trader who wants to stay in the trade | Connects a Solana wallet and buys cover on the liquidation price for 4h, 24h, 3d or 7d. | Each unit pays 1 mUSDC if the price touches the level before the close. If the position is liquidated, the cover pays the margin back. |
 | An underwriter | Sells cover (buys NO) on live policies. | The premium if the level holds. Halley shows, per market, the crowd's price against the engine's and the expected return. |
-| Anyone who holds and can't watch the chart | Adds wallets in the Telegram app or in the account on the site. | An alert when the chance of liquidation crosses their thresholds, when it falls back, when positions open or close, and when their cover settles. |
+| A trader who wants to act, not just watch | Opens, cuts, adds margin or closes on Pacifica testnet from Halley; every order signed by their own wallet. | The leverage capped where the chance of liquidation stays under 5%, size from "how much at the stop", the chance a stop, target or limit entry is touched, an insured trade in one go. |
+| A carry trader | Prices and opens a funding carry: the perp on the side funding pays, a hedge against the price. | Funding, fees, hours to break even, the chance the perp leg is liquidated, the expected result; a guard that adds margin, cuts or closes both legs in time. |
+| Anyone who holds and can't watch the chart | Adds wallets in the Telegram app or in the account on the site. | An alert when the chance of liquidation crosses their thresholds, when it falls back, when positions open or close, and when their cover settles. With a guard key, buttons under the alert act on the position. |
 
 ## Screens
 
 - **Positions.** A wallet's open positions, priced live, with the plan and the insurance terms.
-- **Check a trade.** Before opening: any coin (101 coins the engine models, top-300 CoinGecko coins, any Solana token
-  with a real pool), side, leverage, term. Liquidation chance, safe leverage, stop and target odds.
+- **Check and open.** Before opening: any coin (101 coins the engine models, top-300 CoinGecko coins, any Solana token
+  with a real pool), side, leverage, term. Liquidation chance, safe leverage, stop and target odds. For coins Pacifica
+  lists: open at market or place a limit entry (with the chance it fills), size by risk at the stop, attach take-profit
+  and stop, and insure the liquidation in the same flow.
+- **Earn funding.** Price and open a hedged funding carry, watch each carry's funding, fees, net and liquidation odds.
+- **Pacifica account.** Balance, open orders (cancel), the guard key (turn on, guard every position, revoke), and a
+  court on the wallet's real Pacifica trades.
 - **Cover.** Live policies and markets: Halley's price at open, the crowd's price now, buy or sell, claim after the close.
 - **Account** (after connecting a wallet). Your cover with what you paid, what it is worth now and the result;
   balance and test funds; up to five watched wallets; alert settings (horizon, thresholds, frequency, quiet hours);
@@ -164,8 +172,43 @@ limit, or close.
 - **Non-custodial.** Every Pacifica request is a message the user's wallet signs (Ed25519 over compact, key-sorted
   JSON, the venue's scheme). The server builds the messages, checks each signature against the exact message it
   built, and only then relays it. A signature over anything else is refused (`bad_signature`) and nothing is sent.
-  No API key, agent wallet or private key of the user is ever held. Messages expire after 90 seconds.
+  Halley never holds the user's private key. Messages expire after 90 seconds.
+- **Size, levels, limits.** Size can come from the dollars the user is ready to lose at the stop (fees counted). A
+  take-profit and a stop go on with the order. A limit entry is good till cancelled, and Halley shows the chance it
+  fills (the engine's chance the price touches it before the term ends), next to the stop and target odds.
+- **Insured trade.** The position and the cover on its liquidation price in one flow: open, then buy the policy.
+- **Guard key (optional).** The user can let Halley act for them with a Pacifica agent wallet: Halley makes a fresh
+  key, the user authorises it with one signature, Pacifica lets it trade but not withdraw. The key is sealed with
+  AES-256-GCM under a secret that lives only in the server's environment; the server signs with it only for orders,
+  margin and take-profit/stop (any other request is refused in code), and only to add margin, cut or close when the
+  chance of liquidation in 24 hours is over 5%, or when the user presses a button under a Telegram alert. The user
+  revokes it with one signature, and the sealed key is wiped.
+
+## Earn funding (carry), with a guard on the liquidation
+
+A long and a short cancel the price; funding pays one side. The catch is the perp leg: a sharp move can liquidate it
+while the hedge stays open, and the "neutral" position is suddenly naked. Fees in and out can also eat the funding.
+
+- **Before opening, the quote.** Funding now, over 24 hours and over the week (Pacifica's hourly history), counted at
+  the lowest of the three. Fees for every leg in and out at the account's taker rate, and the hours until they are
+  paid back. The perp leg's leverage: the highest whose chance of liquidation over the whole term stays under 2%
+  (engine), with its liquidation price by the venue's rules. What a liquidation would cost (the hedge keeps the move;
+  the maintenance margin and the hedge's exit fee are lost). The expected result after all of it, and a verdict.
+  Halley refuses to open a carry whose funding is against it, whose fees are not paid back within the term, or whose
+  expected result is not positive. CoinGecko's funding on other venues is shown alongside.
+- **The hedge.** Pacifica spot when its book can fill the size within 1%: the spot leg is bought first and the perp
+  leg is sent only once the spot balance is really there (otherwise nothing else is sent). When it cannot, the user
+  confirms they hold the hedge elsewhere; Halley marks it at the price and tells them when to close it.
+- **The guard, every minute.** The chance the perp leg is liquidated in 4 and 24 hours (engine), funding over the last
+  day, funding received and fees paid (Pacifica's records). Over 5% in 24 hours: add the margin that brings it back to
+  a safe leverage, or cut both legs. Over 5% in 4 hours: close both. Funding against the position and a day of it
+  would cost more than closing, or closing now keeps a profit: close both. The perp leg gone (liquidated or closed
+  outside): alert at once, and sell the spot hedge with the guard key. With the guard key it acts and tells the user;
+  without it, the alert says what to do.
 - **Builder code.** Orders carry Halley's Pacifica builder code once it is registered (`PACIFICA_BUILDER_CODE`).
+- **Court on real trades.** The wallet's Pacifica fills are paired into round trips; the engine splits each trade held
+  over a day into what the market did over the same days (BTC, CoinGecko daily closes) and what was the trader's own
+  choice, and calls skill only when the 95% interval of that part stays above zero.
 
 ## The risk engine (closed)
 
@@ -181,19 +224,24 @@ checks a trade and a long-tail token, makes a fresh devnet wallet, signs in, get
 watches a wallet, opens a 10-minute policy, buys cover and sells cover with wallet signatures, checks that a changed
 transaction and a forged signature are refused, funds a Pacifica testnet account, is refused above the safe
 leverage, opens a SOL long on Pacifica at the safe leverage with wallet-signed messages, reads it back priced by the
-engine, is refused a cut that is not needed and a signature over a changed message, closes it, waits for Halley to settle it on CoinGecko, receives the settlement
+engine, is refused a cut that is not needed and a signature over a changed message, closes it, places and cancels a
+limit entry sized by risk, prices and opens a funding carry with the guard key, waits for the guard to price it, closes
+both legs, revokes the key, reads the court on its Pacifica trades, waits for Halley to settle it on CoinGecko, receives the settlement
 alert, claims on chain and checks the result in the account.
 
-**Last run** (4 Dec 2026, against https://halley.live): 37 of 38 steps passed in about 11 minutes. Highlights:
+**Last run** (4 Dec 2026, against https://halley.live): 46 of 46 steps passed in about 13 minutes. Highlights:
 a Pacifica testnet account funded with one signature (Halley paid the fee); 20× on SOL refused, 5× allowed as the most
-that keeps the 7-day chance of liquidation under 5%; a SOL long opened at 5× with three wallet-signed messages
-(isolated margin, leverage, market order), read back as an isolated 5× long with a 4.0% chance for the week, an
-unneeded cut refused, a signature over a changed message refused (`bad_signature`, nothing relayed), and the position
-closed; a 10-minute SOL policy opened at the engine's price, cover bought and sold, a changed transaction refused
-(`tx_changed`), settled on CoinGecko after the close, claimed on chain; the Free plan refused one-minute checks and Pro
-was paid with one wallet signature; forged SIWS and Telegram signatures refused (401). The one miss: the long-tail
-market could not be opened because Halley's devnet market maker was low on test mUSDC after a day of test runs
-(`503 maker_needs_usdc`); the long-tail path itself passed in the previous runs.
+that keeps the 7-day chance of liquidation under 5%; a SOL long opened at 5× with three wallet-signed messages, read
+back priced, an unneeded cut refused, a signature over a changed message refused (`bad_signature`, nothing relayed),
+and the position closed; a limit entry 10% under the price with take-profit and stop, sized so a stop-out loses about
+$2, priced at a 5.9% chance to fill in 3 days (stop 0.6%, target 27.6%), listed and cancelled; a carry quote on SOL
+(short 4.76 SOL at 3×, fees paid back in 64 hours, 1.23% chance the perp leg is liquidated in 7 days, expected +$0.30
+on $300 for the week); a carry opened with the guard key, priced by the guard within two minutes, both legs closed by
+the wallet, the guard key revoked; the court reading the wallet's Pacifica fills as round trips; a 10-minute SOL
+policy opened at the engine's price, cover bought and sold, a changed transaction refused (`tx_changed`), settled on
+CoinGecko after the close, claimed on chain; Pro paid with one wallet signature; forged SIWS and Telegram signatures
+refused (401). Separately, on a test wallet, the guard added 5.59 USDC of margin by itself to an ETH long opened at
+20× outside Halley, and wrote the alert.
 
 The script lives in the private app repository with the rest of the server code.
 
@@ -201,7 +249,9 @@ The script lives in the private app repository with the rest of the server code.
 
 Everything in this repository and on the live site: the web app and API, Postgres schema, CoinGecko integration,
 guest wallet and SIWS sign-in, pm-AMM policies, trading, sponsored fees, settlement on period highs and lows, claim,
-Blinks, positions from Jupiter Perps, Pacifica and Hyperliquid, opening and managing Pacifica positions from Halley, the trade check, insurance from a live position, selling
+Blinks, positions from Jupiter Perps, Pacifica and Hyperliquid, opening and managing Pacifica positions from Halley (market and
+limit entries, size by risk, take-profit and stop, insured trades), the funding carry with its guard, the guard key
+and actions from Telegram alerts, the court on real trades, the trade check, insurance from a live position, selling
 cover, the account with alerts, the Telegram bot and mini app, the court, and the two public tests of accuracy. Not
 built during the hackathon: the closed risk engine.
 

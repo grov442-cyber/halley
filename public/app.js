@@ -55,8 +55,8 @@ const S = { token: null, dir: 'above', strike: null, days: 7, odds: null, board:
 /* halley.live is the shell; /app is the product. Same script, two modes. */
 const APP = /^\/(app|m)(\/|$)/.test(location.pathname);
 document.body.classList.toggle('app', APP);
-const VIEWS = { home: 'Overview', mine: 'My cover', wallets: 'Wallets and signals', plan: 'Plan', positions: 'Positions', check: 'Check a trade', cover: 'Cover market' };
-const ALIAS = { account: 'home', live: 'cover', sell: 'cover', levels: 'cover', inst: 'cover', court: 'mine' };
+const VIEWS = { home: 'Overview', mine: 'My cover', wallets: 'Wallets and signals', plan: 'Plan', positions: 'Positions', check: 'Check and open', funding: 'Earn funding', trade: 'Pacifica account', cover: 'Cover market' };
+const ALIAS = { carry: 'funding', pacifica: 'trade', account: 'home', live: 'cover', sell: 'cover', levels: 'cover', inst: 'cover', court: 'mine' };
 const ACC_VIEWS = ['home', 'mine', 'wallets', 'plan'];
 function curView() { const h = location.hash.slice(1), v = ALIAS[h] ?? h; return VIEWS[v] ? v : (S.me ? 'home' : 'positions'); }
 function route(scroll = true) {
@@ -379,7 +379,7 @@ function setMe(address) {
   $('#wallet').classList.toggle('num', Boolean(address));
   $('#acctAddr').textContent = address || '';
   $('#posMine')?.classList.toggle('hidden', !address);
-  if (APP && address) pacLoad().then(() => CK.res && openLine()); else PAC = null;
+  if (APP && address) pacLoad().then(() => { if (CK.res) openLine(); const v = curView(); if (v === 'funding') { fuRender(); fuList(); } if (v === 'trade') trLoad(); }); else PAC = null;
   updateOpenBtn(); if (APP && address) refreshBal(); if (APP) { loadLive(); loadCourt(); loadAccount(); } route(false);
 }
 $('#wallet').addEventListener('click', ev => { ev.stopPropagation(); if (!APP) return goView(S.me ? 'home' : 'home'); if (!S.me) return openModal(); $('#acctMenu').classList.toggle('hidden'); });
@@ -833,7 +833,13 @@ const PACERR = { pacifica_unfunded: 'Fund your Pacifica testnet account first.',
   position_open: 'You already hold this coin on Pacifica. Manage it on the Positions screen.', no_safe_leverage: 'No leverage keeps this trade under the 5% limit over this time.',
   bad_margin: 'Margin between 10 and 1,000 USDC.', too_small: 'Too small for Pacifica: the order must be worth at least $10.', no_position: 'That position is closed already.',
   already_safe: 'The position is already under the limit.', cross_margin: 'Margin can only be added to an isolated position.', pacifica_mint_cap: 'This wallet has minted all the test USDC Pacifica allows.',
-  bad_signature: 'The wallet signature did not match. Try again.', no_signer: 'Reconnect your wallet to sign.', venue_rejected: 'Pacifica refused the order.' };
+  bad_signature: 'The wallet signature did not match. Try again.', no_signer: 'Reconnect your wallet to sign.', venue_rejected: 'Pacifica refused the order.',
+  bad_price: 'A limit buy goes under the price, a limit sell over it, within 50%.', stop_needed: 'Set a stop to size by risk.', no_order: 'That order is gone already.',
+  hedge_not_filled: 'The hedge did not fill, so the perp leg was not sent. Nothing is left open.', spot_unavailable: 'The spot book cannot fill this size now.',
+  confirm_hedge: 'Confirm you hold the hedge elsewhere.', automation_off: 'The guard key is not available on this server yet.', agent_exists: 'The guard key is already on.',
+  no_agent: 'No guard key on this account.', no_carry: 'That carry is closed already.', carry_funding_against: 'Funding pays the other side now: no carry to earn.',
+  carry_too_risky: 'Even at 1× the perp leg is too likely to be liquidated over this term.', carry_fees_exceed: 'Fees would eat the funding over this term. Hold longer or skip.',
+  carry_no_edge: 'After fees and the liquidation risk, the expected result is not positive.', bad_size: 'Size between $20 and $5,000.', bad_days: 'Pick a term.' };
 const pacErr = e => e.code === 'above_safe_leverage' ? `Above the safe leverage. Up to ${e.data?.safe}× keeps it under 5%.` : e.code === 'venue_rejected' && e.data?.detail ? `Pacifica refused it: ${e.data.detail}` : PACERR[e.code] || mErr(e);
 let PAC = null;
 async function signText(text) {
@@ -842,8 +848,9 @@ async function signText(text) {
   const [r] = await sg.w.features['solana:signMessage'].signMessage({ account: sg.acc, message: bytes });
   return b64(r.signature);
 }
-async function pacRun(body, note) {
-  const prep = await api('/api/pacifica/prepare', { method: 'POST', body: JSON.stringify(body) });
+async function pacRun(body, note, url = '/api/pacifica/prepare') {
+  const prep = await api(url, { method: 'POST', body: JSON.stringify(body) });
+  if (!prep.steps?.length) return { ok: true, ...prep };
   const signatures = [];
   for (let k = 0; k < prep.steps.length; k++) { note(`Sign ${k + 1} of ${prep.steps.length} in your wallet: ${prep.steps[k].label}`); signatures.push(await signText(prep.steps[k].message)); }
   note('Sending to Pacifica…');
@@ -866,11 +873,35 @@ function openLine() {
   if (!PAC.registered || PAC.available < Math.max(10, m)) { btn.textContent = 'Get 1,000 test USDC on Pacifica'; btn.disabled = false;
     note.textContent = PAC.registered ? `Available on Pacifica: ${PAC.available.toFixed(2)} USDC.` : 'No Pacifica testnet account yet. One signature makes it, Halley pays the fee.'; return; }
   if (lev < 1) { btn.textContent = 'No safe leverage'; btn.disabled = true; note.textContent = 'No leverage keeps this trade under 5% for this holding time. Hold it shorter or skip it.'; return; }
-  btn.disabled = false; btn.textContent = `Open ${r.side} ${lev}× · ${fmtUsd(m * lev)}`;
+  const entry = +$('#ckEntry').value || 0, limit = entry > 0 && Math.abs(entry / r.asset.price - 1) > .001, stop = +$('#ckStop').value || 0, risk = +$('#ckRisk').value || 0;
+  const px = limit ? entry : r.asset.price, byRisk = risk && stop ? risk / (Math.abs(px - stop) + px * .0008) * px : Infinity, size = Math.min(m * lev, 5000, byRisk);
+  btn.disabled = false; btn.textContent = `${limit ? 'Place limit' : 'Open'} ${r.side} ${lev}× · ${fmtUsd(size)}`;
   note.textContent = (Math.floor(CK.lev) > lev ? `You picked ${CK.lev}×. Halley opens at ${lev}×, the most that keeps it under 5%. ` : '') +
-    `Isolated margin, market order, 1% slippage cap${$('#ckStop').value ? ', your stop goes on as a stop loss' : ''}. Available: ${PAC.available.toFixed(2)} USDC.`;
+    (limit ? `Limit order at ${fmtPx(entry)}, good till cancelled. ` : 'Market order, 1% slippage cap. ') + 'Isolated margin' +
+    (stop ? ', your stop goes on as a stop loss' : '') + ($('#ckTarget').value ? ', your target as a take-profit' : '') +
+    (byRisk < m * lev ? `. Sized so a stop-out loses about ${fmtUsd(risk)}` : '') + `. Available: ${PAC.available.toFixed(2)} USDC.`;
+  levelOdds();
 }
 $('#ckMargin').addEventListener('input', openLine);
+$('#ckRisk').addEventListener('input', () => CK.res && openLine());
+/* a limit entry: the chance it fills is the chance the price touches it before the term ends (stop and target odds are in the check above) */
+let lvT, lvSeq = 0;
+function levelOdds() {
+  clearTimeout(lvT);
+  lvT = setTimeout(async () => {
+    const r = CK.res; if (!r || !r.asset.key.startsWith('c:')) return;
+    const qs = new URLSearchParams({ symbol: r.asset.symbol, days: Math.max(1, r.days || 1) });
+    const entry = +$('#ckEntry').value || 0;
+    if (!(entry && Math.abs(entry / r.asset.price - 1) > .001)) { $('#ckLv').textContent = ''; return; }
+    qs.set('price', entry);
+    const my = ++lvSeq;
+    try {
+      const o = await api('/api/pacifica/levels?' + qs), t = `in ${o.days} day${o.days > 1 ? 's' : ''}`;
+      if (my !== lvSeq) return;
+      $('#ckLv').textContent = o.price ? `Chance the limit at ${fmtPx(o.price.level)} fills ${t}: ${pctS(o.price.chance)} (Halley engine: the price touches it before the term ends)` : '';
+    } catch { if (my === lvSeq) $('#ckLv').textContent = ''; }
+  }, 450);
+}
 $('#ckOpenBtn').addEventListener('click', async () => {
   const r = CK.res, btn = $('#ckOpenBtn'), note = t => $('#ckOpenNote').textContent = t; if (!r) return;
   if (!S.me) return openModal();
@@ -878,9 +909,16 @@ $('#ckOpenBtn').addEventListener('click', async () => {
   try {
     if (!PAC?.registered || PAC.available < Math.max(10, +$('#ckMargin').value || 0)) { await pacFund(note); toast('Test USDC is on your Pacifica account'); return; }
     const lev = Math.min(Math.floor(CK.lev), safeLevOf());
-    const out = await pacRun({ action: 'open', symbol: r.asset.symbol, side: r.side, leverage: lev, days: r.days, margin: +$('#ckMargin').value, stop: $('#ckStop').value || undefined }, note);
+    const entry = +$('#ckEntry').value || 0, limit = entry > 0 && Math.abs(entry / r.asset.price - 1) > .001;
+    const out = await pacRun({ action: limit ? 'limit' : 'open', price: limit ? entry : undefined, symbol: r.asset.symbol, side: r.side, leverage: lev, days: r.days, margin: +$('#ckMargin').value,
+      stop: $('#ckStop').value || undefined, tp: $('#ckTarget').value || undefined, riskUsd: +$('#ckRisk').value || undefined }, note);
+    if (limit) { toast(`Limit ${r.side} ${out.symbol} placed on Pacifica`); await pacLoad(); goView('trade'); return; }
     toast(`Opened ${out.symbol} ${r.side} ${lev}× on Pacifica`);
-    await pacLoad(); goView('positions'); loadPositions(S.me);
+    await pacLoad(); goView('positions'); await loadPositions(S.me);
+    if ($('#ckInsToo').checked) {      // insured trade: buy cover on the new position's liquidation right after it opens
+      const i = POS.res?.positions.findIndex(p => p.venue === 'pacifica' && p.coin === out.symbol), b = i >= 0 && document.querySelector(`.pc-buy[data-i="${i}"]`);
+      if (b && !b.disabled) { toast('Now the cover: sign it in your wallet'); await insurePosition(i, b); } else toast('The position opened; cover is not priced for it yet');
+    }
   } catch (e) { toast(pacErr(e)); }
   finally { btn.disabled = false; RECENT.delete('/api/pacifica'); await pacLoad(); openLine(); }
 });
@@ -1185,6 +1223,8 @@ function renderSetup(rows) {
     { done: !!ACC.settings.alerts, t: 'Alerts on', d: 'when the chance of liquidation crosses your levels', a: 'Turn on', go: () => { goView('wallets'); $('#stOn').click(); } },
     { done: !!ACC.telegram?.linked, t: 'Telegram', d: 'alerts in the chat, the app on your phone', a: 'Connect', go: () => { goView('wallets'); $('#tgLink')?.click(); } },
     { done: rows.length > 0, t: 'First cover', d: 'insure a position or join a live policy', a: 'See policies', go: () => goView('cover') },
+    { done: !!PAC?.registered, t: 'Pacifica account', d: 'test USDC to open positions and carries from Halley', a: 'Make it', go: () => goView('trade') },
+    { done: !!PAC?.agent || !PAC?.automation, t: 'Guard key', d: 'Halley adds margin, cuts or closes before liquidation; it cannot withdraw', a: 'Turn on', go: () => goView('trade') },
   ];
   const n = steps.filter(x => x.done).length;
   el.classList.toggle('hidden', n === steps.length);
@@ -1329,6 +1369,7 @@ function renderProfile() {
         <td class="r num">${p.sizeUsd ? '$' + Math.round(p.sizeUsd).toLocaleString('en') : '—'}</td>
         <td class="r num">${L ? (L.note ? 'at or past' : '$' + Number(L.price.toPrecision(5)) + ` <span class="t3">${(L.distance * 100).toFixed(1)}%</span>`) : '—'}</td>
         ${[0, 1, 2].map(k => `<td class="r num">${L?.touch ? p1(L.touch[k]) : '—'}</td>`).join('')}</tr>`; }).join('')}</tbody></table>`;
+  acTrade();
   // plan
   const pl = $('#acPlan'), until = P.plan.until ? new Date(P.plan.until).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
   const feat = [[`${pro ? 25 : 5} watched wallets`, `${P.plan.watching} in use`], [`Checks every ${pro ? 'minute' : '5 minutes'}`, pro ? 'fastest' : 'Pro: every minute'], ['Alerts on the site and in Telegram', '']];
@@ -1368,3 +1409,139 @@ function renderProfile() {
   };
   new IntersectionObserver((es, o) => { if (es.some(e => e.isIntersecting)) { load(); o.disconnect(); } }, { rootMargin: '300px' }).observe(sec);
 })();
+
+/* ================= earn funding: a perp leg on the side funding pays, a hedge leg against the price, a guard on the liquidation ================= */
+const FU = { sym: 'SOL', days: 7, hedge: 'auto', q: null, seq: 0, t: null };
+seg($('#fuSym'), b => { FU.sym = b.dataset.d; fuQuote(); });
+seg($('#fuDays'), b => { FU.days = +b.dataset.d; fuQuote(); });
+seg($('#fuHedge'), b => { FU.hedge = b.dataset.d; fuQuote(); });
+$('#fuUsd').addEventListener('input', () => { clearTimeout(FU.t); FU.t = setTimeout(fuQuote, 400); });
+$('#fuAuto').addEventListener('change', fuRender);
+const fhrs = h => h == null ? '—' : h < 48 ? Math.round(h) + ' h' : (h / 24).toFixed(1) + ' days';
+const frate = r => r == null ? '—' : (r * 100).toFixed(4) + '%/h';
+const FVERD = { ok: ['Worth it', 'After fees and the liquidation risk, the expected result is positive.'], funding_against: ['Funding against', 'Funding pays the other side now. Nothing to earn.'],
+  too_risky: ['Too risky', 'Even at low leverage the perp leg is too likely to be liquidated over this term.'], fees_exceed: ['Fees eat it', 'The funding over this term does not cover the fees in and out.'],
+  no_edge: ['No edge', 'Fees and the liquidation risk take what funding pays.'] };
+async function fuQuote() {
+  if (!APP || curView() !== 'funding') return;
+  const usd = Math.max(20, Math.min(5000, +$('#fuUsd').value || 0)), my = ++FU.seq;
+  $('#fuOut').innerHTML = '<div class="t3">Pricing the carry…</div>';
+  try { const q = await api(`/api/carry/quote?symbol=${FU.sym}&usd=${usd}&days=${FU.days}&hedge=${FU.hedge}`); if (my === FU.seq) { FU.q = q; fuRender(); } }
+  catch (e) { if (my === FU.seq) $('#fuOut').innerHTML = `<div class="t3">${esc(pacErr(e))}</div>`; }
+}
+function fuRender() {
+  const q = FU.q; if (!q) return;
+  const [vt, vw] = FVERD[q.verdict] ?? [q.verdict, ''], ok = q.verdict === 'ok';
+  const hedgeTxt = q.hedge === 'spot' ? `Buy ${q.qty} ${q.symbol} spot on Pacifica (${q.hedgeSpot.symbol}), first. The perp leg is sent only once it has filled.`
+    : `You hold ${q.qty} ${q.symbol} ${q.side === 'short' ? 'long' : 'short'} elsewhere (a wallet or another venue).${q.hedgeSpot && !q.hedgeSpot.fillable && FU.hedge !== 'held' ? ' Pacifica spot cannot fill this size right now.' : ''} Halley cannot see it, so it cannot close it for you.`;
+  const el = q.elsewhere, other = el?.top?.length ? el.top.map(t => `${esc(t.market)} ${t.funding != null ? t.funding.toFixed(4) + '%' : '—'}`).join(' · ') : null;
+  $('#fuOut').innerHTML = `
+    <div class="fu-v ${ok ? 'ok' : 'no'}"><b>${esc(vt)}</b><span class="t3">${esc(vw)}</span></div>
+    <div class="fu-big">
+      <div><div class="k">Expected after fees</div><div class="v big num">${q.expectedUsd >= 0 ? '+' : '−'}$${Math.abs(q.expectedUsd).toFixed(2)}</div><small class="t3 num">${q.aprPct != null ? q.aprPct.toFixed(1) + '% a year on the capital used' : ''}</small></div>
+      <div><div class="k">Fees pay back in</div><div class="v num">${fhrs(q.breakevenHours)}</div><small class="t3 num">of ${q.days * 24} h held</small></div>
+      <div><div class="k">Chance the perp leg is liquidated</div><div class="v num">${pctS(q.touch)}</div><small class="t3 num">over ${q.days} days at ${q.leverage}×, limit ${pct(q.maxRisk, 0)}</small></div>
+    </div>
+    <div class="facts">
+      <div><span>Perp leg</span><span class="num">${q.side} ${q.qty} ${esc(q.symbol)} · ${fmtUsd(q.notional)} · ${q.leverage}× isolated, margin $${q.margin.toFixed(2)}</span></div>
+      <div><span>Liquidation of the perp leg</span><span class="num">${fmtPx(q.liquidationPrice)} (mark ${fmtPx(q.mark)})</span></div>
+      <div><span>Funding the ${q.side} side gets</span><span class="num">now ${frate(q.funding.now * (q.side === 'short' ? 1 : -1))} · 24h ${frate(q.funding.avg24 * (q.side === 'short' ? 1 : -1))} · 7d ${frate(q.funding.avg7 * (q.side === 'short' ? 1 : -1))}</span></div>
+      <div><span>Counted at (the lowest of the three)</span><span class="num">${frate(q.funding.earnHourly)} → $${q.incomeUsd.toFixed(2)} over the term</span></div>
+      <div><span>Fees in and out</span><span class="num">$${(q.fees.open + q.fees.close).toFixed(2)} (${q.fees.legs} leg${q.fees.legs > 1 ? 's' : ''} × 2, taker ${(q.fees.taker * 100).toFixed(3)}%)</span></div>
+      <div><span>If the perp leg is liquidated</span><span class="num">about −$${q.lossIfLiquidatedUsd.toFixed(2)}: the hedge keeps the move, the maintenance margin and the exit fee are lost</span></div>
+      ${other ? `<div><span>Funding elsewhere (CoinGecko)</span><span class="num">${other}</span></div>` : ''}
+    </div>
+    <p class="t3 fu-hedge">${hedgeTxt}</p>
+    <p class="t3 fu-hedge">The guard, every minute: adds margin or cuts both legs when the chance of liquidation in 24 hours goes over ${pct(q.guard.defendAt24h, 0)}; closes both when it goes over ${pct(q.guard.closeAt4h, 0)} in 4 hours; closes both when ${esc(q.guard.exitWhen)}, or when closing locks in a profit after funding turns. ${$('#fuAuto').checked ? 'With the agent key it acts by itself and tells you.' : 'Without the agent key it alerts you, and you act.'}</p>
+    ${q.hedge === 'held' ? '<label class="sw-l fu-conf"><input type="checkbox" class="sw" id="fuHeld"><span>I hold the hedge and will close it when Halley tells me</span></label>' : ''}
+    <div class="fu-go"><button class="btn btn-acc btn-lg" id="fuOpen" ${ok ? '' : 'disabled'}>${!S.me ? 'Connect a wallet' : ok ? `Open the carry · ${fmtUsd(q.notional)}` : 'Not worth opening'}</button><small class="t3" id="fuNote"></small></div>`;
+  $('#fuOpen').onclick = fuOpen;
+}
+async function fuOpen() {
+  if (!S.me) return openModal();
+  const q = FU.q, b = $('#fuOpen'), note = t => $('#fuNote').textContent = t; b.disabled = true;
+  try {
+    if (!PAC?.registered || PAC.available < q.margin + (q.hedge === 'spot' ? q.notional : 0) + 2) { await pacFund(note); toast('Test USDC is on your Pacifica account'); return fuQuote(); }
+    const out = await pacRun({ symbol: q.symbol, usd: Math.round(q.notional), days: q.days, hedge: q.hedge, heldConfirm: $('#fuHeld')?.checked === true, auto: $('#fuAuto').checked }, note, '/api/carry/prepare');
+    toast(`Carry on ${q.symbol} is open. The guard is watching it.`); note('');
+    await pacLoad(); fuList();
+  } catch (e) { toast(pacErr(e)); note(pacErr(e)); }
+  finally { b.disabled = false; }
+}
+const FREASON = { closed_by_user: 'closed by you', liquidation_near: 'closed by the guard: liquidation was getting close', funding_turned: 'closed by the guard: funding turned',
+  lock_profit: 'closed by the guard to keep the profit', short_gone: 'the perp leg was liquidated or closed outside Halley', nothing_left: 'nothing was left open' };
+async function fuList() {
+  if (!APP || !S.me) { $('#fuList').innerHTML = ''; return; }
+  let r; try { r = await api('/api/carry'); } catch { return; }
+  if (!r.carries.length) { $('#fuList').innerHTML = '<div class="ac-h"><h3>Your carries</h3></div><div class="t3 fu-empty">None yet.</div>'; return; }
+  const sign = v => v == null ? '—' : (v >= 0 ? '+' : '−') + '$' + Math.abs(v).toFixed(2);
+  $('#fuList').innerHTML = `<div class="ac-h"><h3>Your carries</h3><span class="t3 small">${r.agent ? 'guard key on' : 'alerts only'}</span></div>` + r.carries.map(c => {
+    const st = c.state ?? {}, x = c.result ?? {};
+    return `<div class="fu-row"><div class="fu-rh"><b>${esc(c.symbol)}</b><span class="tag">${c.side} perp + ${c.hedge === 'spot' ? 'spot' : 'held'} hedge</span><span class="tag ${c.status === 'open' ? 'pol' : ''}">${c.status}${c.auto && c.status === 'open' ? ' · auto' : ''}</span><span class="sp"></span>
+      ${c.status === 'open' ? `<button class="btn" data-close="${c.id}">Close both legs</button>` : `<span class="t3 small">${esc(FREASON[c.reason] ?? c.reason ?? '')}</span>`}</div>
+      <div class="fu-rm num t3">${c.qty} ${esc(c.symbol)} from ${fmtPx(c.entry)} · ${fhrs(x.hours)} · funding ${sign(x.funding)} · fees −$${(x.fees ?? 0).toFixed(2)} · net ${sign(x.net)}${x.hedgeEstimated ? ' (hedge marked at the price)' : ''}
+      ${c.status === 'open' && st.at ? `<br>Liquidation ${fmtPx(st.liq)} · chance 4h ${pctS(st.t4)}, 24h ${pctS(st.t24)} · checked ${new Date(st.at).toLocaleTimeString()}` : ''}</div></div>`;
+  }).join('');
+  $('#fuList').querySelectorAll('[data-close]').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try { await pacRun({ id: +b.dataset.close }, t => b.textContent = t.startsWith('Sign') ? 'Sign in wallet…' : 'Sending…', '/api/carry/close'); toast('Both legs closed'); }
+    catch (e) { toast(pacErr(e)); }
+    finally { RECENT.delete('/api/carry'); fuList(); }
+  });
+}
+
+/* ================= Pacifica account: balance, guard key, open orders, court on real trades ================= */
+async function trLoad() {
+  if (!APP || curView() !== 'trade') return;
+  if (!S.me) { $('#trAcct').innerHTML = '<div class="t3">Connect a wallet to see your Pacifica account.</div>'; ['#trGuard', '#trOrders', '#trCourt'].forEach(k => $(k).innerHTML = ''); return; }
+  RECENT.delete('/api/pacifica'); await pacLoad();
+  const P = PAC;
+  $('#trAcct').innerHTML = !P ? '<div class="t3">Pacifica is not answering. Try again in a minute.</div>' : `<div class="ac-h"><h3>Balance</h3><span class="tag">testnet</span></div>
+    <div class="facts"><div><span>Equity</span><span class="num">$${P.equity.toFixed(2)}</span></div><div><span>Available</span><span class="num">$${P.available.toFixed(2)}</span></div>
+    <div><span>Open positions</span><span class="num">${P.positions.length}</span></div></div>
+    <div class="tr-act"><button class="btn" id="trFund">${P.registered ? 'Add 1,000 test USDC' : 'Make the account: 1,000 test USDC'}</button><a class="btn btn-2" href="#positions" id="trPos">Positions with odds</a><small class="t3" id="trNote"></small></div>`;
+  $('#trFund')?.addEventListener('click', async ev => { ev.target.disabled = true; try { await pacFund(t => $('#trNote').textContent = t); toast('Deposited on Pacifica'); } catch (e) { toast(pacErr(e)); } trLoad(); });
+  $('#trPos')?.addEventListener('click', () => setTimeout(() => loadPositions(S.me), 50));
+  const ag = P?.agent;
+  $('#trGuard').innerHTML = `<div class="ac-h"><h3>Guard key</h3><span class="t3 small">${ag ? 'on' : 'off'}</span></div>
+    <p class="t3 tr-p">${!P?.automation ? 'Automation is not switched on for this server yet.' : ag
+      ? `Pacifica lets <span class="num">${esc(short(ag.address))}</span> trade for your account. It cannot withdraw. Halley uses it only to add margin, cut or close when the chance of liquidation in 24 hours goes over 5%, and when you press a button under a Telegram alert. Revoke it any time with one signature.`
+      : 'An agent key lets Halley act for you: add margin, cut or close a position when the chance of liquidation in 24 hours goes over 5%, and act from a button under a Telegram alert. Pacifica does not let an agent key withdraw. You turn it on with one signature and revoke it the same way.'}</p>
+    ${P?.automation ? `<div class="tr-act">${ag ? `<label class="sw-l"><input type="checkbox" class="sw" id="trGuardOn" ${ag.guard ? 'checked' : ''}><span>Guard every position</span></label><button class="btn" id="trRevoke">Revoke the key</button>` : '<button class="btn btn-acc" id="trBind">Turn on the guard key</button>'}<small class="t3" id="trGNote"></small></div>` : ''}`;
+  const gn = t => $('#trGNote').textContent = t;
+  $('#trBind')?.addEventListener('click', async ev => { ev.target.disabled = true; try { await pacRun({ action: 'bind' }, gn, '/api/agent/prepare'); toast('Guard key is on'); } catch (e) { toast(pacErr(e)); } trLoad(); });
+  $('#trRevoke')?.addEventListener('click', async ev => { ev.target.disabled = true; try { await pacRun({ action: 'revoke' }, gn, '/api/agent/prepare'); toast('Guard key revoked'); } catch (e) { toast(pacErr(e)); } trLoad(); });
+  $('#trGuardOn')?.addEventListener('change', async ev => { try { await api('/api/agent/guard', { method: 'POST', body: JSON.stringify({ on: ev.target.checked }) }); toast(ev.target.checked ? 'The guard watches every position' : 'The guard watches carries only'); } catch (e) { toast(pacErr(e)); } });
+  const os = P?.orders ?? [];
+  $('#trOrders').innerHTML = `<div class="ac-h"><h3>Open orders</h3><span class="t3 small">${os.length}</span></div>` + (os.length ? os.map(o =>
+    `<div class="tr-o num"><span>${esc(o.symbol)} ${o.side} ${o.type.replace('_', ' ')}</span><span>${o.amount}${o.filled ? ` (${o.filled} filled)` : ''} @ ${fmtPx(o.price)}</span>${o.type === 'limit' ? `<button class="btn" data-cancel="${o.id}" data-s="${esc(o.symbol)}">Cancel</button>` : '<span class="t3 small">attached</span>'}</div>`).join('')
+    : '<div class="t3 tr-p">No open orders. Place a limit entry on the Check and open screen.</div>');
+  $('#trOrders').querySelectorAll('[data-cancel]').forEach(b => b.onclick = async () => { b.disabled = true; try { await pacRun({ action: 'cancel', symbol: b.dataset.s, orderId: +b.dataset.cancel }, () => b.textContent = 'Sign…'); toast('Order cancelled'); } catch (e) { toast(pacErr(e)); } trLoad(); });
+  $('#trCourt').innerHTML = '<div class="ac-h"><h3>Court on your trades</h3></div><div class="t3 tr-p">Reading your Pacifica fills…</div>';
+  try {
+    const c = await api('/api/court/trades?wallet=' + encodeURIComponent(S.me)), v = c.verdict;
+    const VV = { SKILL: 'Skill', LUCK: 'Luck', MARKET: 'The market did it', TOO_FEW: 'Too few to judge', ENGINE_OFF: 'Engine off' };
+    $('#trCourt').innerHTML = `<div class="ac-h"><h3>Court on your trades</h3><span class="t3 small">${c.trips} round trips · ${c.judged} held over a day</span></div>
+      <div class="facts"><div><span>Verdict</span><b>${v ? esc(VV[v.verdict] ?? v.verdict) : c.trips ? 'Needs trades held over a day' : 'No trades yet'}</b></div>
+      <div><span>Result of the trades</span><span class="num">${c.pnl >= 0 ? '+' : '−'}$${Math.abs(c.pnl).toFixed(2)} · fees −$${c.fees.toFixed(2)}</span></div>
+      ${v?.meanOwn != null ? `<div><span>Your own edge per trade, beyond the market</span><span class="num">${(v.meanOwn * 100).toFixed(2)}%${v.ownCi95 ? ` (95%: ${(v.ownCi95[0] * 100).toFixed(2)}% to ${(v.ownCi95[1] * 100).toFixed(2)}%)` : ''}</span></div>` : ''}
+      ${v?.meanMarket != null ? `<div><span>What the market gave the same days</span><span class="num">${(v.meanMarket * 100).toFixed(2)}%</span></div>` : ''}</div>
+      <p class="t3 tr-p">Your Pacifica fills, paired into round trips. The engine splits each trade into what the market (${esc(c.benchmark)}) did over the same days and what was your own choice. Skill is called only when the 95% interval of your own part stays above zero.</p>`;
+  } catch { $('#trCourt').innerHTML = '<div class="ac-h"><h3>Court on your trades</h3></div><div class="t3 tr-p">Not available right now.</div>'; }
+}
+addEventListener('hashchange', () => { const v = curView(); if (v === 'funding') { fuQuote(); fuList(); } if (v === 'trade') trLoad(); });
+if (APP) setTimeout(() => { const v = curView(); if (v === 'funding') { fuQuote(); fuList(); } if (v === 'trade') trLoad(); }, 300);
+/* overview: the trading side of the account in one panel (Pacifica balance, carries, guard) */
+async function acTrade() {
+  const el = $('#acTrade'); if (!el || !S.me) return;
+  if (!PAC) await pacLoad();
+  const c = await api('/api/carry').catch(() => null), open = (c?.carries ?? []).filter(x => x.status === 'open');
+  const net = open.reduce((a, x) => a + (x.result?.net ?? 0), 0);
+  el.classList.toggle('hidden', !PAC?.registered && !open.length);
+  el.innerHTML = `<div class="ac-h"><h3>Trading on Pacifica</h3><span class="tag">testnet</span></div>
+    <div class="facts"><div><span>Equity</span><span class="num">${PAC ? '$' + PAC.equity.toFixed(2) : '—'}</span></div>
+    <div><span>Positions · open orders</span><span class="num">${PAC?.positions.length ?? 0} · ${PAC?.orders?.length ?? 0}</span></div>
+    <div><span>Carries earning funding</span><span class="num">${open.length}${open.length ? ` · net ${net >= 0 ? '+' : '−'}$${Math.abs(net).toFixed(2)}` : ''}</span></div>
+    <div><span>Guard key</span><span>${PAC?.agent ? (PAC.agent.guard ? 'on, every position' : 'on, carries only') : 'off: alerts only'}</span></div></div>
+    <div class="tr-act"><a class="btn btn-2" href="#funding">Earn funding</a><a class="btn btn-2" href="#trade">Pacifica account</a><a class="btn btn-2" href="#check">Check and open</a></div>`;
+}
