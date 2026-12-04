@@ -239,6 +239,37 @@ async function cgCoin(sym: string): Promise<{ id: string; name: string; rank: nu
     return { id: c.id, name: c.name, rank: c.market_cap_rank ?? null };
   });
 }
+/** Coin logo from CoinGecko, fetched by the server and cached, so the browser never calls CoinGecko. */
+const ICONS = new Map<string, { type: string; body: Buffer } | null>();
+const ICON_HOSTS = /^https:\/\/(assets|coin-images)\.coingecko\.com\//;
+async function coinIcon(sym: string, mint: string) {
+  sym = sym.replace(/^\$/, "").toUpperCase();
+  const key = MINT.test(mint) ? "m:" + mint : /^[A-Z0-9]{1,12}$/.test(sym) ? "s:" + sym : "";
+  if (!key) return null;
+  if (ICONS.has(key)) return ICONS.get(key)!;
+  let url: string | undefined;
+  try {
+    if (key.startsWith("s:")) {
+      const j = await cached("cgsearch:" + sym, 864e5, () => cg(`/search?query=${encodeURIComponent(sym)}`));
+      const c = (j.coins ?? []).filter((x: any) => String(x.symbol).toUpperCase() === sym).sort((a: any, b: any) => (a.market_cap_rank ?? 1e9) - (b.market_cap_rank ?? 1e9))[0];
+      url = c?.large ?? c?.thumb;
+    } else {
+      const j = await cached("cgtok:" + mint, 864e5, () => cg(`/onchain/networks/solana/tokens/${mint}`));
+      url = j?.data?.attributes?.image_url;
+    }
+  } catch {}
+  let out: { type: string; body: Buffer } | null = null;
+  if (url && ICON_HOSTS.test(url)) {
+    try {
+      const r = await fetch(url.replace("/large/", "/small/"), { signal: AbortSignal.timeout(6000) });
+      const type = r.headers.get("content-type") ?? "";
+      if (r.ok && /^image\/(png|jpeg|webp|gif)/.test(type)) { const body = Buffer.from(await r.arrayBuffer()); if (body.length < 300_000) out = { type, body }; }
+    } catch {}
+  }
+  if (ICONS.size > 500) ICONS.delete(ICONS.keys().next().value!);
+  ICONS.set(key, out);
+  return out;
+}
 async function assetInfo(key: string): Promise<Asset> {
   if (key.startsWith("c:")) {
     const sym = key.slice(2).toUpperCase();
@@ -760,7 +791,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
   if (limited(ip)) return send(res, 429, { error: "too_many_requests" });
   const q = url.searchParams;
   switch (url.pathname) {
-    case "/api/health": return send(res, 200, { ok: true, data: Boolean(CG_KEY), model: ENGINE.url && ENGINE.key ? "engine" : "open", engine: await engineStatus(), time: new Date().toISOString() });
+    case "/api/health": return send(res, 200, { ok: true, data: Boolean(CG_KEY), model: ENGINE.url && ENGINE.key ? "engine" : "open", engine: await engineStatus(), coins: await universe().then(u => u.size).catch(() => null), time: new Date().toISOString() });
     case "/api/auth/nonce": {
       const address = q.get("address") ?? ""; if (!MINT.test(address)) throw new HttpError(400, "bad_address");
       const host = String(req.headers.host ?? "halley.live"), nonce = randomBytes(12).toString("hex"), issuedAt = new Date().toISOString();
@@ -794,6 +825,12 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
       if (req.method === "POST") { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await openMarket(me, await body(req))); }
       const mine = q.get("mine") ? sessionOf(req) : null;
       return send(res, 200, await listMarkets(q.get("status") ?? "live", mine));
+    }
+    case "/api/icon": {
+      const ic = await coinIcon(q.get("s") ?? "", q.get("m") ?? "");
+      if (!ic) { res.writeHead(404, { ...SEC_HEADERS, "cache-control": "public, max-age=3600" }); return res.end(); }
+      res.writeHead(200, { ...SEC_HEADERS, "content-type": ic.type, "cache-control": "public, max-age=604800, immutable" });
+      return res.end(ic.body);
     }
     case "/api/bot": return send(res, 200, { telegram: BOT_USERNAME || null });
     case "/api/tg/me": case "/api/tg/settings": case "/api/tg/watch": case "/api/tg/unwatch": case "/api/tg/test": return send(res, 200, await tgApi(req, url.pathname));

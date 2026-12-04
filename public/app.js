@@ -20,6 +20,10 @@ const short = a => a.slice(0, 4) + '…' + a.slice(-4);
 const el = (tag, attrs, parent) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); if (parent) parent.appendChild(n); return n; };
 const COLORS = ['#3A3A40', '#3F5F4F', '#7A5A2E', '#6B4A3A', '#3E4A63', '#5A4466', '#2F5560'];
 const colorOf = s => COLORS[[...s].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORS.length];
+/* coin avatar: the real logo (served by Halley from CoinGecko); the letters stay underneath until it loads */
+const iconUrl = (sym, mint) => `/api/icon?s=${encodeURIComponent(String(sym || '').replace('$', ''))}${mint && !String(mint).includes(':') ? '&m=' + encodeURIComponent(mint) : ''}`;
+const av = (sym, mint) => `<span class="av" style="background:${colorOf(sym || '?')}">${esc(String(sym || '?').replace('$', '').slice(0, 3).toUpperCase())}<img class="ci" src="${iconUrl(sym, mint)}" alt="" loading="lazy"></span>`;
+addEventListener('error', e => { if (e.target?.classList?.contains('ci')) e.target.remove(); }, true);
 let toastT;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600); }
 const ERR = { data_not_configured: 'Live market data is being connected.', data_rate_limited: 'Data provider is busy, try again in a minute.', no_pool: 'No pool with liquidity for this token.', short_history: 'Not enough price history for this token yet.', bad_strike: 'Pick a level closer to the price.', too_many_requests: 'Too many requests, slow down a little.', engine_unavailable: 'The Halley engine is not reachable right now. Try again in a minute.', bad_level: 'Pick a level closer to the price.' };
@@ -148,7 +152,7 @@ function countTo(to) {
 }
 function renderSide() {
   const t = S.token, o = S.odds, p = S.dir === 'above' ? o.above : o.below, d = (S.strike / t.price - 1) * 100;
-  $('#av').textContent = t.symbol.slice(0, 3).toUpperCase(); $('#av').style.background = colorOf(t.symbol);
+  $('#av').innerHTML = esc(t.symbol.slice(0, 3).toUpperCase()) + `<img class="ci" src="${iconUrl(t.symbol, t.mint)}" alt="">`; $('#av').style.background = colorOf(t.symbol);
   $('#who').textContent = `${t.name} · ${fmtPx(t.price)}`;
   $('#src').textContent = o.source === 'engine' ? 'engine' : 'open model';
   $('#qtxt').innerHTML = `${esc(t.symbol)} ${S.dir} <em>${fmtPx(S.strike)}</em> by ${dayName(S.days)}`;
@@ -220,7 +224,7 @@ function drawTail() {
 async function loadBoard() {
   try {
     S.board = await api('/api/board');
-    if ($('#rows')) $('#rows').innerHTML = S.board.length ? S.board.map((m, i) => `<tr data-i="${i}"><td><div class="tk"><span class="av" style="background:${colorOf(m.symbol)}">${esc(m.symbol.slice(0, 3).toUpperCase())}</span><span>${esc(m.symbol)} ${m.dir} <span class="num">${fmtPx(m.strike)}</span> <span class="t3">by ${dayName(m.days)}</span></span></div></td>
+    if ($('#rows')) $('#rows').innerHTML = S.board.length ? S.board.map((m, i) => `<tr data-i="${i}"><td><div class="tk">${av(m.symbol, m.mint)}<span>${esc(m.symbol)} ${m.dir} <span class="num">${fmtPx(m.strike)}</span> <span class="t3">by ${dayName(m.days)}</span></span></div></td>
       <td class="r num">${pct(m.fair)}</td><td class="r num hide-m">${fmtPx(m.price)}</td><td class="r num hide-m">${fmtUsd(m.liquidityUsd)}</td><td class="r num">${m.days}d</td></tr>`).join('')
       : '<tr><td colspan="5" class="t3">No prices yet.</td></tr>';
     document.querySelectorAll('#rows tr[data-i]').forEach(r => r.addEventListener('click', () => { pickBoard(S.board[+r.dataset.i]); $('#inst').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }); }));
@@ -256,7 +260,7 @@ function minis() {
   const q = $('#q'), dd = $('#dd'); let timer, list = [], act = -1;
   const close = () => { dd.classList.add('hidden'); act = -1; };
   const render = () => {
-    dd.innerHTML = list.length ? list.map((t, i) => `<button role="option" class="${i === act ? 'act' : ''}" data-i="${i}"><span class="av" style="background:${colorOf(t.symbol)}">${esc(t.symbol.slice(0, 3).toUpperCase())}</span><span class="nm">${esc(t.symbol)}<small>${esc(t.name)} · ${short(t.mint)}</small></span><span class="px num">${fmtPx(t.price)}</span></button>`).join('') : '<div class="msg">No Solana tokens found</div>';
+    dd.innerHTML = list.length ? list.map((t, i) => `<button role="option" class="${i === act ? 'act' : ''}" data-i="${i}">${av(t.symbol, t.mint)}<span class="nm">${esc(t.symbol)}<small>${esc(t.name)} · ${short(t.mint)}</small></span><span class="px num">${fmtPx(t.price)}</span></button>`).join('') : '<div class="msg">No Solana tokens found</div>';
     dd.classList.remove('hidden');
     dd.querySelectorAll('button').forEach(b => b.addEventListener('mousedown', ev => { ev.preventDefault(); choose(list[+b.dataset.i]); }));
   };
@@ -455,7 +459,7 @@ async function loadLive() {
     $('#liveRows').innerHTML = LIVE.length ? LIVE.map(m => {
       const crowd = m.outcome ? `<span class="st-${m.outcome}">${m.outcome.toUpperCase()}</span>` : m.crowd != null ? pct(m.crowd) : '—';
       const delta = m.crowd != null && !m.outcome ? m.crowd - m.fair : null;
-      return `<tr data-pda="${m.pda}"><td><div class="tk"><span class="av" style="background:${colorOf(m.symbol)}">${esc(m.symbol.replace('$', '').slice(0, 3).toUpperCase())}</span><span>${m.kind === 'touch' ? '<span class="tag pol">policy</span> ' : ''}${esc(m.question)}</span></div></td>
+      return `<tr data-pda="${m.pda}"><td><div class="tk">${av(m.symbol, m.mint)}<span>${m.kind === 'touch' ? '<span class="tag pol">policy</span> ' : ''}${esc(m.question)}</span></div></td>
         <td class="r num">${pct(m.fair)}</td><td class="r num">${crowd}${delta != null && Math.abs(delta) >= .005 ? ` <small class="${delta > 0 ? 'up' : 'dn'}">${delta > 0 ? '+' : '−'}${Math.abs(delta * 100).toFixed(1)}</small>` : ''}</td>
         <td class="r num hide-m">${m.poolLiquidity != null ? Math.round(m.poolLiquidity).toLocaleString('en') : Math.round(m.liquidity)}</td><td class="r num">${m.outcome ? 'settled' : left(m.endAt)}</td></tr>`;
     }).join('') : `<tr><td colspan="5" class="t3">${liveTab === 'settled' ? 'Nothing settled yet. The first markets close on their dates.' : 'No policies yet. Check a trade above and insure it.'}</td></tr>`;
@@ -562,7 +566,7 @@ $('#ckForm').addEventListener('submit', ev => ev.preventDefault());
   api('/api/assets').then(r => CK.eng = r.engine || []).catch(() => {});
   const close = () => { dd.classList.add('hidden'); act = -1; };
   const render = () => {
-    dd.innerHTML = list.length ? list.map((t, i) => `<button type="button" class="${i === act ? 'act' : ''}" data-i="${i}"><span class="av" style="background:${colorOf(t.symbol)}">${esc(t.symbol.replace('$', '').slice(0, 3).toUpperCase())}</span><span class="nm">${esc(t.symbol)}<small>${esc(t.sub)}</small></span><span class="px num">${t.price ? fmtPx(t.price) : ''}</span></button>`).join('') : '<div class="msg">Nothing found</div>';
+    dd.innerHTML = list.length ? list.map((t, i) => `<button type="button" class="${i === act ? 'act' : ''}" data-i="${i}">${av(t.symbol, t.mint)}<span class="nm">${esc(t.symbol)}<small>${esc(t.sub)}</small></span><span class="px num">${t.price ? fmtPx(t.price) : ''}</span></button>`).join('') : '<div class="msg">Nothing found</div>';
     dd.classList.remove('hidden');
     dd.querySelectorAll('button').forEach(b => b.addEventListener('mousedown', ev => { ev.preventDefault(); choose(list[+b.dataset.i]); }));
   };
@@ -766,7 +770,7 @@ async function loadSell() {
     $('#sellRows').innerHTML = r.markets.length ? r.markets.map(m => {
       const ev = m.ev, good = ev != null && ev > 0;
       const side = m.side == null ? '—' : m.side === 'no' ? 'Sell cover (NO)' : 'Buy YES';
-      return `<tr data-pda="${m.pda}" data-side="${m.side ?? ''}"><td><div class="tk"><span class="av" style="background:${colorOf(m.symbol)}">${esc(m.symbol.replace('$', '').slice(0, 3).toUpperCase())}</span><span>${m.kind === 'touch' ? '<span class="tag pol">policy</span> ' : ''}${esc(m.question)}</span></div></td>
+      return `<tr data-pda="${m.pda}" data-side="${m.side ?? ''}"><td><div class="tk">${av(m.symbol, m.mint)}<span>${m.kind === 'touch' ? '<span class="tag pol">policy</span> ' : ''}${esc(m.question)}</span></div></td>
         <td class="r num">${pct(m.crowd)}</td><td class="r num">${m.fairNow != null ? pctS(m.fairNow) : `<span class="t3">${esc(WHY[m.why] || '—')}</span>`}</td>
         <td class="r">${m.fairNow != null && m.fairNow < 1 ? side : '—'}</td>
         <td class="r num ${good ? 'st-yes' : 't3'}">${ev == null || m.fairNow >= 1 ? '—' : (ev >= 0 ? '+' : '−') + Math.abs(ev * 100).toFixed(1) + '%'}</td>
@@ -1018,7 +1022,7 @@ async function acOpenPolicies() {
   const live = (liveTab === 'live' && LIVE.length ? LIVE : await api('/api/markets?status=live').catch(() => [])).filter(m => !m.outcome).slice(0, 4);
   if (!live.length) { el.remove(); return; }
   el.innerHTML = `<div class="ac-oh t3 small"><span>Live now</span><span>Halley</span><span>Crowd</span><span>Closes</span></div>` + live.map(m => `
-    <button class="ac-o" data-pda="${m.pda}"><span class="q"><span class="av" style="background:${colorOf(m.symbol)}">${esc(m.symbol.replace('$', '').slice(0, 3).toUpperCase())}</span>${esc(m.question)}</span>
+    <button class="ac-o" data-pda="${m.pda}"><span class="q">${av(m.symbol, m.mint)}${esc(m.question)}</span>
       <span class="num">${pct(m.fair)}</span><span class="num">${m.crowd != null ? pct(m.crowd) : '—'}</span><span class="num t3">${left(m.endAt)}</span></button>`).join('');
   $$('#acOpen [data-pda]').forEach(b => b.onclick = () => openMarketView(b.dataset.pda));
 }
@@ -1103,4 +1107,43 @@ if (new URLSearchParams(location.search).has('linked')) {
   const load = () => { if (!f.src) f.src = `${f.dataset.src}&scheme=${theme()}`; };
   new IntersectionObserver((es, o) => { if (es.some(e => e.isIntersecting)) { load(); o.disconnect(); } }, { rootMargin: '400px' }).observe(f);
   new MutationObserver(() => f.contentWindow?.postMessage({ halley: 'scheme', scheme: theme() }, location.origin)).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+})();
+
+/* selects: a designed dropdown on top of the native one (which keeps the value and the change event) */
+(() => {
+  let open = null;
+  const close = () => { if (!open) return; open.pop.remove(); open.btn.setAttribute('aria-expanded', 'false'); open = null; };
+  const CHECK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>';
+  function enhance(sel) {
+    if (sel.dataset.ui) return; sel.dataset.ui = '1';
+    const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'sel-btn'; btn.setAttribute('aria-haspopup', 'listbox'); btn.setAttribute('aria-expanded', 'false');
+    const label = () => { btn.innerHTML = `<span>${sel.options[sel.selectedIndex]?.text ?? ''}</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>`; };
+    label(); sel.classList.add('sel-native'); sel.after(btn); sel.addEventListener('change', label); new MutationObserver(label).observe(sel, { childList: true, subtree: true, attributes: true });
+    btn.addEventListener('click', ev => {
+      ev.stopPropagation(); if (open?.btn === btn) return close(); close();
+      const pop = document.createElement('div'); pop.className = 'sel-pop'; pop.setAttribute('role', 'listbox');
+      pop.innerHTML = [...sel.options].map((o, i) => `<button type="button" role="option" data-i="${i}" class="${i === sel.selectedIndex ? 'on' : ''}" aria-selected="${i === sel.selectedIndex}"><span>${o.text}</span>${i === sel.selectedIndex ? CHECK : ''}</button>`).join('');
+      document.body.appendChild(pop);
+      const r = btn.getBoundingClientRect(), w = Math.max(r.width, 88), h = Math.min(pop.scrollHeight, 232);
+      const below = innerHeight - r.bottom > h + 12;
+      Object.assign(pop.style, { left: Math.min(innerWidth - w - 8, r.left) + 'px', top: (below ? r.bottom + 6 : r.top - h - 6) + 'px', width: w + 'px', maxHeight: h + 'px' });
+      pop.classList.toggle('up', !below);
+      pop.querySelector('.on')?.scrollIntoView({ block: 'center' });
+      pop.addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (!b) return; sel.selectedIndex = +b.dataset.i; sel.dispatchEvent(new Event('change', { bubbles: true })); close(); btn.focus(); });
+      btn.setAttribute('aria-expanded', 'true'); open = { pop, btn };
+      requestAnimationFrame(() => pop.classList.add('in'));
+    });
+  }
+  addEventListener('click', e => { if (open && !open.pop.contains(e.target)) close(); });
+  addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+  addEventListener('scroll', e => { if (open && !open.pop.contains(e.target)) close(); }, true);
+  addEventListener('resize', close);
+  const run = () => document.querySelectorAll('select:not([data-ui])').forEach(enhance);
+  new MutationObserver(run).observe(document.body, { childList: true, subtree: true }); run();
+})();
+
+/* hero and strip figures come from the live API, never from the page */
+(async () => {
+  try { const q = await api('/api/quality'); const x = q.back?.open?.all; if (x?.n) { $('#heroCov').textContent = `${Math.round(x.said * 100)}% → ${Math.round(x.happened * 100)}%`; $('#heroCovL').textContent = `said vs happened, ${x.n.toLocaleString('en')} checks on history`; } } catch {}
+  try { const h = await api('/api/health'); if (h.coins) $('#nCoins').textContent = h.coins; } catch {}
 })();

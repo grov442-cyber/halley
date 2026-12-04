@@ -72,6 +72,8 @@ const ICON = {
   wallet: '<svg viewBox="0 0 24 24"><path d="M3 7h15a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7Zm0 0 2-3h11"/><path d="M17 14h.01"/></svg>',
 };
 const coinBg = s => { const h = [...s].reduce((a, c) => a + c.charCodeAt(0), 0) % 360; return `hsl(${h} 50% 45%)`; };
+const coinAv = (sym, mint) => `<span class="coin" style="background:${coinBg(String(sym))}">${esc(String(sym).slice(0, 4))}<img class="ci" src="/api/icon?s=${encodeURIComponent(String(sym).replace('$', ''))}${mint ? '&m=' + encodeURIComponent(mint) : ''}" alt="" loading="lazy"></span>`;
+addEventListener('error', e => { if (e.target?.classList?.contains('ci')) e.target.remove(); }, true);
 
 /* ---------------- state ---------------- */
 const ME = { settings: null, watches: [], bot: null };
@@ -80,33 +82,47 @@ const S = { wallet: null, pos: null, pick: {}, me: null, mkTab: 'live' };
 const params = new URLSearchParams(location.search);
 const startParam = TG?.initDataUnsafe?.start_param || params.get('w') || '';
 
-/* ---------------- bottom bar: the active tab is a dark bubble that rises out of the bar.
-   It rides a spring to the new tab, squashes with its speed, and its icon grows in on arrival. ---------------- */
+/* ---------------- bottom bar: the bar's top edge rises and wraps around the active tab's bubble.
+   Bubble and bump ride one spring; the bump widens a little with speed, the icon grows in on arrival. ---------------- */
 const NAV = (() => {
-  const row = $('#tabs .tb-row'), bub = $('#tbBub'), icon = $('#tbIcon');
-  let x = null, v = 0, target = 0, raf = 0, swapAt = 0;
+  const nav = $('#tabs'), row = $('#tabs .tb-row'), path = $('#tbPath'), bub = $('#tbBub'), icon = $('#tbIcon');
+  const TOP = 26, H = 64, R = 22;            // bar top inside the nav box, bar height, bar corner radius
+  const BR = 24, GAP = 6, CY = TOP + 4;      // bubble radius, ring of bar around it, bubble centre (a little below the bar edge)
+  let x = null, v = 0, target = 0, raf = 0, swap = 0;
   const center = k => row.clientWidth / 4 * (k + .5);
-  function place() {
-    const s = Math.min(.12, Math.abs(v) / 7000);
-    bub.style.transform = `translateX(${x}px) scale(${1 + s}, ${1 - s * .6})`;
+  function shape(cx, stretch) {
+    const w = nav.clientWidth, Rb = BR + GAP + stretch * .25, bot = TOP + H;
+    const a = Math.acos(Math.min(.98, (CY - TOP + 9) / Rb));          // where the bump leaves the bar: 9px above its edge
+    const sx = Rb * Math.sin(a), py = CY - Rb * Math.cos(a), k = 7;
+    const F = Math.max(6, Math.min(16 + stretch * .4, cx - sx - 4, w - cx - sx - 4));   // fillet length, shorter near the ends
+    const L = cx - sx - F, Rr = cx + sx + F;
+    const r0 = Math.max(4, Math.min(R, L)), r1 = Math.max(4, Math.min(R, w - Rr));
+    const d = `M0 ${TOP + r0} Q0 ${TOP} ${r0} ${TOP} L${L} ${TOP}`
+      + ` C${L + F * .6} ${TOP} ${cx - sx - k * Math.cos(a)} ${py + k * Math.sin(a)} ${cx - sx} ${py}`
+      + ` A${Rb} ${Rb} 0 0 1 ${cx + sx} ${py}`
+      + ` C${cx + sx + k * Math.cos(a)} ${py + k * Math.sin(a)} ${Rr - F * .6} ${TOP} ${Rr} ${TOP}`
+      + ` L${w - r1} ${TOP} Q${w} ${TOP} ${w} ${TOP + r1} L${w} ${bot - R} Q${w} ${bot} ${w - R} ${bot} L${R} ${bot} Q0 ${bot} 0 ${bot - R} Z`;
+    path.setAttribute('d', d);
+    const s = Math.min(.1, Math.abs(v) / 8000);
+    bub.style.transform = `translate(${cx - BR}px, ${CY - BR}px) scale(${1 + s}, ${1 - s * .5})`;
   }
   function tick() {
-    const k = 260, c = 2 * Math.sqrt(k) * .72, dt = 1 / 60;
-    v += (k * (target - x) - c * v) * dt; x += v * dt; place();
-    if (swapAt && Math.abs(target - x) < 18) { swapAt = 0; icon.classList.remove('out'); }
+    const k = 240, c = 2 * Math.sqrt(k) * .74, dt = 1 / 60;
+    v += (k * (target - x) - c * v) * dt; x += v * dt;
+    shape(x, Math.min(16, Math.abs(v) / 60));
+    if (swap && Math.abs(target - x) < 20) { swap = 0; icon.classList.remove('out'); }
     if (Math.abs(target - x) > .3 || Math.abs(v) > 3) raf = requestAnimationFrame(tick);
-    else { x = target; v = 0; place(); raf = 0; if (swapAt) { swapAt = 0; icon.classList.remove('out'); } }
+    else { x = target; v = 0; shape(x, 0); raf = 0; if (swap) { swap = 0; icon.classList.remove('out'); } }
   }
   return {
     go(k, btn) {
       target = center(k);
       const svg = btn.querySelector('svg').cloneNode(true);
-      if (x == null) { x = target; icon.replaceChildren(svg); place(); return; }
-      icon.classList.add('out'); swapAt = 1;
-      setTimeout(() => icon.replaceChildren(svg), 120);
+      if (x == null) { x = target; icon.replaceChildren(svg); shape(x, 0); return; }
+      icon.classList.add('out'); swap = 1; setTimeout(() => icon.replaceChildren(svg), 110);
       if (!raf) raf = requestAnimationFrame(tick);
     },
-    resize() { const on = $$('#tabs button').findIndex(b => b.classList.contains('on')); x = target = center(Math.max(0, on)); v = 0; place(); },
+    resize() { const on = $$('#tabs button').findIndex(b => b.classList.contains('on')); x = target = center(Math.max(0, on)); v = 0; shape(x, 0); },
   };
 })();
 addEventListener('resize', () => NAV.resize());
@@ -188,7 +204,7 @@ function renderPositions() {
 }
 function card(p, i) {
   const venue = p.venue === 'jupiter' ? 'Jupiter' : 'Hyperliquid';
-  const head = `<div class="pc-h"><span class="coin" style="background:${coinBg(p.coin)}">${esc(String(p.coin).slice(0, 4))}</span><b>${esc(p.coin)}</b><span class="tag ${p.side === 'long' ? 'yes' : 'no'}">${p.side} ${p.leverage ? (+p.leverage).toFixed(1) + '×' : ''}</span><span class="sp"></span><span class="t3 small">${venue}</span></div>`;
+  const head = `<div class="pc-h">${coinAv(p.coin)}<b>${esc(p.coin)}</b><span class="tag ${p.side === 'long' ? 'yes' : 'no'}">${p.side} ${p.leverage ? (+p.leverage).toFixed(1) + '×' : ''}</span><span class="sp"></span><span class="t3 small">${venue}</span></div>`;
   if (!p.covered) return `<div class="card">${head}<div class="pad t3">Halley does not price ${esc(p.coin)} yet.</div></div>`;
   const L = p.liquidation;
   if (!L) return `<div class="card">${head}<div class="pad t3">No liquidation price from the venue.</div></div>`;
@@ -254,7 +270,7 @@ async function runCheck() {
 function renderCheck() {
   const r = CK.res, L = r.liquidation, a = r.asset;
   const cost = Math.max(1, Math.ceil(20 * Math.max(.01, L.touch) / .98 * 1.05 * 100) / 100);
-  $('#ckOut').innerHTML = `<div class="pc-h"><span class="coin" style="background:${coinBg(a.symbol)}">${esc(a.symbol.slice(0, 4))}</span><b>${esc(a.symbol)}</b><span class="sp"></span><span class="t3 small">${px(a.price)} · ${a.engine ? 'Halley engine' : 'open model'}</span></div>
+  $('#ckOut').innerHTML = `<div class="pc-h">${coinAv(a.symbol)}<b>${esc(a.symbol)}</b><span class="sp"></span><span class="t3 small">${px(a.price)} · ${a.engine ? 'Halley engine' : 'open model'}</span></div>
     <div class="hero-risk">${gauge(L.touch, 'liquidation in ' + r.days + 'd')}<div class="kv"><div><span>Liquidation</span><b class="num">${px(L.price)}</b></div><div><span>Distance</span><b class="num">${(L.distance * 100).toFixed(1)}%</b></div>
       <div><span>Safe leverage</span><b class="num">${L.maxLeverage == null ? 'none' : 'up to ' + L.maxLeverage + '×'}</b></div><div><span>Your leverage</span><b class="num">${r.leverage}×</b></div></div></div>
     <div class="plan ${L.maxLeverage != null && r.leverage <= L.maxLeverage ? 'ok' : 'bad'}">${L.maxLeverage != null && r.leverage <= L.maxLeverage ? ICON.ok : ICON.warn}<span>${L.calibration?.coverage80 != null ? `Model honesty: 80% ranges held ${pct(L.calibration.coverage80)} of ${Math.round(L.calibration.n / 1000)}K checks on history.` : 'Open model on CoinGecko history.'} Held ${r.days} day${r.days > 1 ? 's' : ''}, to ${new Date(r.closesAt).toUTCString().slice(5, 16)}.</span></div>
@@ -460,3 +476,36 @@ async function embedTour() {
   const step = () => { if (stop) return; k = (k + 1) % order.length; show(order[k]); setTimeout(step, k === 0 ? 6500 : 3800); };
   setTimeout(step, 6500);
 }
+
+/* selects: a designed dropdown on top of the native one (which keeps the value and the change event) */
+(() => {
+  let open = null;
+  const close = () => { if (!open) return; open.pop.remove(); open.btn.setAttribute('aria-expanded', 'false'); open = null; };
+  const CHECK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>';
+  function enhance(sel) {
+    if (sel.dataset.ui) return; sel.dataset.ui = '1';
+    const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'sel-btn'; btn.setAttribute('aria-haspopup', 'listbox'); btn.setAttribute('aria-expanded', 'false');
+    const label = () => { btn.innerHTML = `<span>${sel.options[sel.selectedIndex]?.text ?? ''}</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>`; };
+    label(); sel.classList.add('sel-native'); sel.after(btn); sel.addEventListener('change', label); new MutationObserver(label).observe(sel, { childList: true, subtree: true, attributes: true });
+    btn.addEventListener('click', ev => {
+      ev.stopPropagation(); if (open?.btn === btn) return close(); close();
+      const pop = document.createElement('div'); pop.className = 'sel-pop'; pop.setAttribute('role', 'listbox');
+      pop.innerHTML = [...sel.options].map((o, i) => `<button type="button" role="option" data-i="${i}" class="${i === sel.selectedIndex ? 'on' : ''}" aria-selected="${i === sel.selectedIndex}"><span>${o.text}</span>${i === sel.selectedIndex ? CHECK : ''}</button>`).join('');
+      document.body.appendChild(pop);
+      const r = btn.getBoundingClientRect(), w = Math.max(r.width, 88), h = Math.min(pop.scrollHeight, 232);
+      const below = innerHeight - r.bottom > h + 12;
+      Object.assign(pop.style, { left: Math.min(innerWidth - w - 8, r.left) + 'px', top: (below ? r.bottom + 6 : r.top - h - 6) + 'px', width: w + 'px', maxHeight: h + 'px' });
+      pop.classList.toggle('up', !below);
+      pop.querySelector('.on')?.scrollIntoView({ block: 'center' });
+      pop.addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (!b) return; sel.selectedIndex = +b.dataset.i; sel.dispatchEvent(new Event('change', { bubbles: true })); close(); btn.focus(); });
+      btn.setAttribute('aria-expanded', 'true'); open = { pop, btn };
+      requestAnimationFrame(() => pop.classList.add('in'));
+    });
+  }
+  addEventListener('click', e => { if (open && !open.pop.contains(e.target)) close(); });
+  addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+  addEventListener('scroll', e => { if (open && !open.pop.contains(e.target)) close(); }, true);
+  addEventListener('resize', close);
+  const run = () => document.querySelectorAll('select:not([data-ui])').forEach(enhance);
+  new MutationObserver(run).observe(document.body, { childList: true, subtree: true }); run();
+})();
