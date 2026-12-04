@@ -434,16 +434,27 @@ const liqAfter = (p: any, liq: number, c: ReturnType<typeof carryOf>, h: number)
   !c || !(p.qty > 0) ? liq : p.side === "long" ? liq + c.usdPerHour * h / p.qty : liq - c.usdPerHour * h / p.qty;
 /** CoinGecko derivatives: the coin's perpetuals across venues. Open interest and funding as CoinGecko lists them. */
 async function cgDerivs(sym: string) {
-  const all: any[] = await cached("cg:derivs", 10 * 60e3, () => cg(`/derivatives`));
+  // /derivatives returns only the first 100 tickers of the whole market, so read the full ticker list of the
+  // biggest derivatives exchanges by open interest instead
+  const all: any[] = await cached("cg:derivs", 15 * 60e3, async () => {
+    const ex: any[] = await cg(`/derivatives/exchanges?order=open_interest_btc_desc&per_page=12&page=1`);
+    const out: any[] = [];
+    for (const e of ex ?? []) {
+      const j = await cg(`/derivatives/exchanges/${e.id}?include_tickers=unexpired`).catch(() => null);
+      for (const t of j?.tickers ?? []) out.push({ market: e.name, contract_type: t.contract_type, index_id: t.base, open_interest: t.open_interest_usd, funding_rate: t.funding_rate, basis: t.basis });
+    }
+    return out.length ? out : cg(`/derivatives`);
+  });
   const S = sym.toUpperCase().replace(/^\$/, "");
-  const rows = (all ?? []).filter((d: any) => d.contract_type === "perpetual" && String(d.index_id ?? "").toUpperCase() === S && Number(d.open_interest) > 0);
+  const listed = (all ?? []).filter((d: any) => d.contract_type === "perpetual" && String(d.index_id ?? "").toUpperCase() === S);
+  const rows = listed.filter((d: any) => Number(d.open_interest) > 0);
   if (!rows.length) return null;
   const oi = rows.reduce((s, d) => s + Number(d.open_interest), 0);
   const fr = rows.filter((d: any) => Number.isFinite(Number(d.funding_rate)));
   const fundingAvg = fr.length ? fr.reduce((s, d) => s + Number(d.funding_rate) * Number(d.open_interest), 0) / fr.reduce((s, d) => s + Number(d.open_interest), 0) : null;
   const top = [...rows].sort((a, b) => Number(b.open_interest) - Number(a.open_interest)).slice(0, 4)
     .map((d: any) => ({ market: String(d.market).replace(/ \(Futures\)| Futures/i, ""), oiUsd: Number(d.open_interest), funding: Number.isFinite(Number(d.funding_rate)) ? Number(d.funding_rate) : null, basis: Number(d.basis) || null }));
-  return { venues: rows.length, openInterestUsd: oi, fundingAvgPct: fundingAvg, longsPay: fundingAvg != null ? fundingAvg > 0 : null, top, source: "CoinGecko derivatives" };
+  return { venues: new Set(rows.map((d: any) => d.market)).size, contracts: rows.length, openInterestUsd: oi, fundingAvgPct: fundingAvg, longsPay: fundingAvg != null ? fundingAvg > 0 : null, top, source: "CoinGecko derivatives" };
 }
 async function positionCard(p: any) {
   const sym = String(p.coin).toUpperCase();

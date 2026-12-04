@@ -101,7 +101,7 @@ credited "Data by CoinGecko" where shown.
 | `/onchain/networks/solana/pools/{pool}/ohlcv/day` and `/hour` | history for long-tail Solana tokens |
 | `/onchain/networks/solana/pools/{pool}/ohlcv/minute` (1, 5, 15) | **settlement** of long-tail policies on the pool's own minute candles; the candle that decided it is stored and shown |
 | `/onchain/networks/solana/tokens/{mint}/info`, `/onchain/networks/solana/pools/{pool}` | long-tail check: holders and top-10 share, mint and freeze authority, pool age, 24h trades, what a $10K sale does to the price |
-| `/derivatives` | the coin's perpetuals across venues: open interest and average funding, next to every position and trade check |
+| `/derivatives/exchanges`, `/derivatives/exchanges/{id}?include_tickers=unexpired` | the coin's perpetuals on the 12 biggest derivatives exchanges: open interest and average funding, next to every position and trade check |
 | `/coins/{id}/tickers?depth=true` | order-book depth: dollars that move the price 2% on the coin's ten busiest markets |
 
 ## How Solana is used
@@ -156,12 +156,13 @@ watches a wallet, opens a 10-minute policy, buys cover and sells cover with wall
 transaction and a forged signature are refused, waits for Halley to settle it on CoinGecko, receives the settlement
 alert, claims on chain and checks the result in the account.
 
-**Last run** (4 Dec 2026, against https://halley.live): all 29 steps passed in about 11 minutes. Highlights:
+**Last run** (4 Dec 2026, against https://halley.live): all 32 steps passed in about 11 minutes. Highlights:
 a live SOL short at 13.3× priced at under 0.1% for 4 hours and 24 hours and about 16% for 7 days; a 10× SOL long
 checked at 29.7% for a week with 5.5× as the safe leverage; POPCAT priced by its mint from pool history; the Free plan
 refused one-minute checks, then Pro was paid with one wallet signature (9 mUSDC to the treasury) and one-minute checks
-turned on; a 10-minute policy opened at the engine's 3.7%, 36.55 YES bought for 2 mUSDC with the fee sponsored, NO
-bought for 1 mUSDC; a changed transaction refused (`tx_changed`), a forged SIWS signature refused (401); Halley settled
+turned on; a 10-minute POPCAT policy, opened by mint after the issuer and pool checks, settled on CoinGecko onchain
+1-minute candles with the deciding candle stored; a 10-minute SOL policy opened at the engine's 3.7%, 36.55 YES bought for 2 mUSDC with the fee sponsored, NO
+bought for 1 mUSDC; a changed transaction refused (`tx_changed`), a forged SIWS signature and forged Telegram initData refused (401), the Telegram profile tab answered; Halley settled
 the policy on CoinGecko 3 seconds after the close, the settlement alert reached the account feed, the winning side was
 claimed on chain, the account showed paid 3, got back 1.06, result −1.94, the profile added it up (2 trades, plan Pro)
 and the public revenue page showed the creator fees and the Pro payment.
