@@ -88,9 +88,8 @@ const NAV = (() => {
   const nav = $('#tabs'), row = $('#tabs .tb-row'), path = $('#tbPath'), bub = $('#tbBub'), icon = $('#tbIcon');
   const TOP = 30, H = 62, R = 24;            // bar top inside the nav box, bar height, bar corner radius
   const BR = 24, GAP = 6, CY = TOP + 2;      // bubble radius, gap between bubble and bar, bubble centre sits on the bar edge
-  const PAD = 14;                             // tabs start a little in from the bar ends
   let x = null, v = 0, target = 0, raf = 0, swap = 0;
-  const center = k => PAD + (row.clientWidth - 2 * PAD) / 4 * (k + .5);
+  const center = k => row.offsetLeft + row.clientWidth / 4 * (k + .5);   // the middle of the tab itself
   // the bar's top edge dips into a cradle under the bubble (a notch with a gap), with soft shoulders on both sides
   function shape(cx, stretch) {
     const w = nav.clientWidth, Rn = BR + GAP + stretch * .2, bot = TOP + H;
