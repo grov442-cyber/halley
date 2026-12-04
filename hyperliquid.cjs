@@ -12,7 +12,8 @@ const { secp256k1 } = require("@noble/curves/secp256k1");
 const { keccak_256 } = require("@noble/hashes/sha3");
 
 const API = process.env.HYPERLIQUID_API || "https://api.hyperliquid-testnet.xyz";
-if (!/hyperliquid-testnet\.xyz$/.test(new URL(API).host)) throw new Error("Hyperliquid: testnet only");
+// testnet only; a local stand-in is allowed outside production (dev/hl-mock.cjs replays the venue's checks)
+if (!/hyperliquid-testnet\.xyz$/.test(new URL(API).host) && !(process.env.NODE_ENV !== "production" && new URL(API).hostname === "127.0.0.1")) throw new Error("Hyperliquid: testnet only");
 const SOURCE = "b";                         // phantom-agent source: "a" mainnet, "b" testnet
 const CHAIN = "Testnet";
 const SEAL = /^[0-9a-f]{64}$/i.test(process.env.AGENT_ENC_KEY || "") ? Buffer.from(process.env.AGENT_ENC_KEY, "hex") : null;

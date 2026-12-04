@@ -233,6 +233,14 @@ or cuts the size the plan names; the guard does the same by itself every two min
 - **Signing checked against the venue.** msgpack, the action hash and both EIP-712 messages are implemented here
   (`hyperliquid.cjs`, `@noble/curves` and `@noble/hashes`); Hyperliquid testnet recovers the same addresses from them
   for approve, order with take-profit and stop, limit, margin and cancel.
+- **Tested.** Live on halley.live: no key, no orders (`hl_no_key`); a forged signature refused before anything is
+  relayed (`bad_signature`); the wallet's real signature reaches Hyperliquid, which recovers the wallet and refuses it
+  for having no deposit (`hyperliquid_unfunded`). The part that needs test USDC runs against a local stand-in that
+  replays the venue's checks on a snapshot of the real testnet markets (prices to 5 significant figures and the
+  decimals each market allows, sizes, the $10 minimum, reduce-only, isolated margin, the liquidation price): 15 of 15,
+  covering 795 prices and sizes across 159 markets, open with take-profit and stop, a limit entry placed and
+  cancelled, margin added (liquidation 1034 → 890 on ETH), cut by half, closed, the key unable to sign a withdrawal,
+  and the old key refused after revoke.
 - **Test funds.** Hyperliquid's testnet faucet gives test USDC only to an address that has deposited on Hyperliquid
   mainnet. Until an account has test USDC, Hyperliquid refuses the key (`Must deposit before performing actions`) and
   Halley says so.
