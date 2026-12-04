@@ -1,69 +1,154 @@
 # Halley
 
-**Know what your trade risks. Insure the liquidation in one tap.**
+**Know the odds of your liquidation. Insure it before it happens.**
 
-Live demo: **https://halley.live** (Solana devnet, test funds only; a guest wallet is created in one tap).
+Live: **https://halley.live** · Telegram: **[@HalleyLive_bot](https://t.me/HalleyLive_bot)** · Solana devnet, test funds only.
 
-Halley is for the Solana perp trader who opens 10x and has no honest number for the one thing that ends the trade:
-the chance the liquidation price gets touched before they close. Halley gives that number before the trade, sells
-cover against it as a prediction market while the trade is open, and afterwards says whether the result was luck or
-skill. It never says where price goes. It says what the risk costs.
+Halley is for perp traders on Jupiter Perps and Hyperliquid. Paste a wallet and Halley reads its open positions from
+the venue, gives each one the chance its liquidation price is touched in the next 4 hours, day and week, says what
+leverage would keep that chance under 5% a day, and lets you insure the liquidation in one tap as a market on Solana.
+Underwriters can take the other side where the crowd overpays. Every number Halley gives is logged and scored
+against what the price did, in public.
 
-![Check a trade](docs/screens/check.jpg)
+Halley never says where price goes. It prices the one thing that ends a leveraged trade.
 
-## What it does
+![Halley](docs/screens/hero.jpg)
 
-| Step | Screen | What you get |
+## Who it is for and what they get
+
+| Who | Does | Gets |
 |---|---|---|
-| Before | **Check a trade** | Pick a coin (101 engine coins or any Solana token), side, leverage, holding time, optional entry, stop and target. You get the liquidation price, the chance it is touched before the date, the leverage that keeps that chance under 5%, the chance the target comes before the stop, the futures crowd (open interest, premium, taker and account ratios) and chart setups with how they worked on history. Each probability shows its calibration: the share of 80% ranges that held on history. |
-| While you hold | **Insure** | One tap opens a pm-AMM market on Solana: *"Will SOL touch $63.50 by 10 Dec 22:40 UTC?"*, seeded at the engine's chance of touch. Your cover is YES: 1 mUSDC per unit if the level is touched. Anyone can take the other side, on the site or from a Blink. At the close Halley reads the CoinGecko low (for a long) or high (for a short) over the period and settles on chain; winners claim. Pools under $100K are not insured. |
-| | **Price any level** | No position? Ask whether any Solana token will be above or below a level by a date, and open the market at the engine's price. |
-| After | **Court** | Your bets on Halley markets judged "luck or skill": return per dollar against the price you paid, with a 95% interval, and whether you only ever bet one way. |
-| Always | **Track record** | Every settled policy and market, with what we priced and what happened. |
+| A trader with an open perp | Pastes a Solana (Jupiter Perps) or 0x (Hyperliquid) address. Nothing to connect or sign. | Per position: liquidation price, distance, chance of a touch in 4h / 24h / 7d, the safe leverage, and a plan (add this much margin, or cut size to this) when it is over the limit. |
+| A trader who wants to stay in the trade | Connects a Solana wallet and buys cover on the liquidation price for 4h, 24h, 3d or 7d. | Each unit pays 1 mUSDC if the price touches the level before the close. If the position is liquidated, the cover pays the margin back. |
+| An underwriter | Sells cover (buys NO) on live policies. | The premium if the level holds. Halley shows, per market, the crowd's price against the engine's and the expected return. |
+| Anyone who holds and can't watch the chart | Adds wallets in the Telegram app or in the account on the site. | An alert when the chance of liquidation crosses their thresholds, when it falls back, when positions open or close, and when their cover settles. |
 
-![Policy on pm-AMM](docs/screens/policy.jpg)
+## Screens
+
+- **Positions.** A wallet's open positions, priced live, with the plan and the insurance terms.
+- **Check a trade.** Before opening: any coin (101 coins the engine models, top-300 CoinGecko coins, any Solana token
+  with a real pool), side, leverage, term. Liquidation chance, safe leverage, stop and target odds.
+- **Cover.** Live policies and markets: Halley's price at open, the crowd's price now, buy or sell, claim after the close.
+- **Account** (after connecting a wallet). Your cover with what you paid, what it is worth now and the result;
+  balance and test funds; up to five watched wallets; alert settings (horizon, thresholds, frequency, quiet hours);
+  delivery to Telegram (one-tap link) and the browser; a feed of every alert.
+- **Telegram app.** The same inside Telegram: positions, check, markets, signal settings, a devnet wallet on the phone.
+  Linking it from the account takes one tap; the bot then offers the app and the way back to the site, and the
+  wallets watched on the site appear in the app. The site's Telegram section runs this same app live in the phone.
+- **Track record.** The two tests below, scored the same way.
+
+![Account](docs/screens/account.jpg)
+
+## Does it tell the truth? The track record
+
+Every chance Halley gives is a claim that can be checked, so Halley checks it and publishes the result on the site.
+
+- **Live test.** From 4 Dec 2026, every 6 hours, both the engine and the open model price the same levels (3, 6, 10
+  and 15% up and down for 24 hours; 5, 10, 15 and 25% for 7 days) on 12 coins. Each check is scored when its term
+  ends.
+- **Replay on history.** The open model, the one that prices any CoinGecko token, replayed over the last 87 days on
+  12 coins. At each date it gets prices up to that date only. The engine itself cannot be replayed (it always prices
+  from its latest data), so it is tested only live.
+- **Scoring.** A level counts as touched if an hourly high or low from CoinGecko inside the term reaches it, the same
+  rule policies settle on. We show what we said against what happened by probability band with a 90% interval, the
+  Brier score against a reference that knows the outcome rate in hindsight, results by term, side and coin, and the
+  biggest misses.
+
+**Replay results** (5,376 checks, 12 coins, the last 87 days, open model):
+
+| We said | Checks | Average said | Happened | 90% interval | Verdict |
+|---|---|---|---|---|---|
+| 0–2% | 1,505 | 0.4% | 1.2% | 0.8%–1.8% | understates |
+| 2–5% | 473 | 3.3% | 5.7% | 4.2%–7.7% | understates |
+| 5–10% | 409 | 7.4% | 9.0% | 7.0%–12% | in line |
+| 10–20% | 669 | 15% | 17% | 14%–19% | in line |
+| 20–35% | 720 | 27% | 25% | 23%–28% | in line |
+| 35–50% | 677 | 42% | 39% | 36%–42% | overstates |
+| 50–70% | 745 | 60% | 56% | 53%–59% | overstates |
+| 70–100% | 178 | 74% | 71% | 65%–76% | in line |
+
+What this shows, plainly:
+
+- **On average it is right.** It said 22% across all checks; 22% were touched. From 5% to 35% every band is in line.
+- **It understates the tails.** Where it says under 2%, the level was touched 1.2% of the time, about three
+  times as often. Real crypto moves have fatter tails than the model's. The worst misses: HYPE +15% in a day priced at
+  almost zero, ETH +6% in a day priced at 0.2%, PNUT −10% in a day at 0.1%. A liquidation 15% away is not as safe as "under 1%" sounds.
+- **It overstates the near levels a little.** From 35% to 70% the level was touched 3 to 4 points less often than said
+  (39% for 42%, 56% for 60%).
+- **It has no view on direction, and a trending month punishes that.** 7-day levels below the price: said
+  28%, happened 38%. Levels above: said 32%, happened 22%. Over 24 hours the gap is small.
+- **It only just beats a hindsight reference** (Brier 0.1266 against 0.1282). The reference is given the real
+  touch rate for each term and distance from this same period, which no model has in advance; we keep it as the bar
+  because it is hard to beat. It loses to it on 7-day levels, where direction mattered most.
+
+What we take from it: the fix belongs in the engine (wider tails, some view on trend), and any change will be judged
+on the live test, not on this replay. Treat a small chance on a far level as a floor, not a promise.
+
+![Track record](docs/screens/record.jpg)
 
 ## How CoinGecko API is used
 
-Every CoinGecko call goes through the server with the hackathon key (`COINGECKO_API_KEY`); the browser never calls
-CoinGecko. Data is credited "Data by CoinGecko" where shown.
+Every CoinGecko call goes through the server with the hackathon key; the browser never calls CoinGecko. Data is
+credited "Data by CoinGecko" where shown.
 
 | Endpoint | Used for |
 |---|---|
-| `/search`, `/simple/price` | find an engine coin and its live price |
-| `/coins/{id}/market_chart` (daily, 365 days) | daily closes sent to the risk engine |
-| `/coins/{id}/market_chart/range` | **settlement**: lowest or highest price over a policy's period |
-| `/onchain/search/pools` (network `solana`) | search any Solana token by name, symbol or mint |
-| `/onchain/networks/solana/tokens/{mint}/pools` | the token's pools: main pool by 24h volume, liquidity (thin-pool rule), price |
-| `/onchain/networks/solana/pools/{pool}/ohlcv/day` | daily history for long-tail tokens (open model in the engine) |
-| `/onchain/networks/solana/pools/{pool}/ohlcv/hour` | settlement of long-tail policies: low or high over the period |
+| `/search`, `/simple/price` | find a coin, live price, spot for live checks |
+| `/coins/{id}/market_chart` (daily, 365 days) | daily closes for the open model; history for the replay |
+| `/coins/{id}/ohlc/range` (hourly) | **settlement** and **scoring**: hourly highs and lows inside a policy's term |
+| `/coins/{id}/market_chart/range` | the finest prices at the edges of a term (5-minute points for terms up to a day) |
+| `/onchain/search/pools`, `/onchain/networks/solana/tokens/{mint}/pools` | any Solana token: main pool by volume, liquidity (pools under $100K are not insured), price |
+| `/onchain/networks/solana/pools/{pool}/ohlcv/day` and `/hour` | history and settlement for long-tail Solana tokens |
 
 ## How Solana is used
 
-- **pm-AMM** (devnet program by PREDICT) through `@pm-amm/sdk`: Halley creates each market seeded at the engine's
-  price, users buy and sell YES / NO, Halley resolves at the close as the market authority, winners claim.
-  Exact quotes follow the program's accrual and swap math, so a 1% slippage guard holds.
-- **Wallets:** any Wallet Standard wallet (Phantom, Solflare, Backpack…) signs a Sign-In With Solana message;
-  or a guest wallet is made in the browser (Ed25519 via WebCrypto, devnet only) and funded with test mUSDC.
+- **pm-AMM** (devnet program by PREDICT) through `@pm-amm/sdk`: Halley opens each policy as a market seeded at the
+  engine's price, users buy and sell YES / NO, Halley resolves at the close as the market authority, winners claim.
+- **Wallets:** any Wallet Standard wallet (Phantom, Solflare, Backpack…) signs a Sign-In With Solana message, or a
+  guest wallet is made in the browser (Ed25519 via WebCrypto, devnet only) and funded with test mUSDC.
 - **One signature per trade.** The server builds the transaction, the wallet signs, the server relays only the exact
-  message it built. New users with no devnet SOL get their fee sponsored by the Halley builder wallet.
-- **Blinks** (Solana Actions): every policy and market is a Blink (`/api/actions/m/{market}`), so cover can be bought
-  or sold from X, Telegram or Discord.
+  message it built; a changed transaction is refused. New wallets with no devnet SOL get the fee sponsored.
+- **Blinks** (Solana Actions): every policy and market is a Blink, so cover can be bought or sold from X, Telegram
+  or Discord.
+
+## Venues
+
+Positions are read from public venue APIs, nothing is signed: Jupiter Perps (`perps-api.jup.ag`, positions and the
+weekly top traders used as live examples) and Hyperliquid (`api.hyperliquid.xyz/info`, clearinghouse state and mids).
 
 ## The risk engine (closed)
 
-Probabilities, liquidation risk, calibration and court verdicts come from the team's closed engine API (called only
-from the server with `ENGINE_URL` and `ENGINE_KEY`). The engine existed before the hackathon and is not part of this
-repository; this app contains no model code. For tokens outside the engine's list the engine runs an open model on
-the CoinGecko daily closes the app sends. Without engine access, the app still serves prices, search and markets,
-and every risk number answers `503 engine_unavailable` rather than an invented value. The live demo has full access.
+Probabilities, liquidation risk and court verdicts come from the team's closed engine API, called only from the
+server. The engine existed before the hackathon and is not part of this repository; the app contains no model. For
+coins outside the engine's list the engine runs an open model on the CoinGecko daily closes the app sends. Without
+engine access every risk number answers `503 engine_unavailable` rather than an invented value.
+
+## End-to-end test
+
+An end-to-end script runs the whole product against the live site as a new user: reads live wallets and prices positions,
+checks a trade and a long-tail token, makes a fresh devnet wallet, signs in, gets test funds, opens the account,
+watches a wallet, opens a 10-minute policy, buys cover and sells cover with wallet signatures, checks that a changed
+transaction and a forged signature are refused, waits for Halley to settle it on CoinGecko, receives the settlement
+alert, claims on chain and checks the result in the account.
+
+**Last run** (4 Dec 2026, against https://halley.live): all 26 steps passed in about 11 minutes. Highlights:
+a live SOL short at 13.3× priced at under 0.1% for 4 hours and 24 hours and about 19% for 7 days; a 10× SOL long
+checked at 29.7% for a week with 5.5× as the safe leverage; POPCAT priced by its mint from pool history; a
+10-minute policy opened at the engine's 2.6%, 45.28 YES bought for 2 mUSDC with the fee sponsored, NO bought for
+1 mUSDC; a changed transaction refused (`tx_changed`), a forged SIWS signature refused (401), a forged Telegram
+initData refused (401); Halley settled the policy on CoinGecko 12 seconds after the close, the settlement alert
+reached the account feed, the winning side was claimed on chain, and the account showed paid 3, got back 1.05,
+result −1.95.
+
+The script lives in the private app repository with the rest of the server code.
 
 ## What was built during the hackathon (from 1 Dec 2026)
 
-All of this repository: the web app and API, Postgres schema, CoinGecko integration (coins and Solana onchain pools),
-guest wallet and SIWS sign-in, pm-AMM market creation, trading, sponsored fees, settlement by period low/high and
-claim, Blinks, the trade check, liquidation insurance, price-any-level markets, the court screen and the track
-record. Not built during the hackathon: the closed risk engine (called through its API).
+Everything in this repository and on the live site: the web app and API, Postgres schema, CoinGecko integration,
+guest wallet and SIWS sign-in, pm-AMM policies, trading, sponsored fees, settlement on period highs and lows, claim,
+Blinks, positions from Jupiter Perps and Hyperliquid, the trade check, insurance from a live position, selling
+cover, the account with alerts, the Telegram bot and mini app, the court, and the two public tests of accuracy. Not
+built during the hackathon: the closed risk engine.
 
 ## Run
 
@@ -75,27 +160,15 @@ cp .env.example .env      # fill in your own values; never commit them
 node --env-file=.env server.ts
 ```
 
-Open http://localhost:8080. Variables are listed in [`.env.example`](.env.example). Production runs on Railway with
-the same variables. Solana is devnet only: the server refuses a mainnet RPC.
-
-## Files
-
-| File | What |
-|---|---|
-| `server.ts` | HTTP server and API: CoinGecko, engine calls, markets, trades, settlement, Blinks |
-| `chain.cjs` | Solana and pm-AMM: create, quote, build trades, submit, resolve, wallet positions |
-| `db.ts` | Postgres: markets, trades |
-| `public/` | the site (plain HTML, CSS and JS) |
-
-![Court](docs/screens/court.jpg)
+Open http://localhost:8080. Variables are listed in [`.env.example`](.env.example). Solana is devnet only.
 
 ## Honesty
 
-Devnet and test mUSDC only. We never predict direction; we price risk. Every settled market is listed with what we
-priced. The normal-tail limitation is shown, not hidden: heavy tails can make a touch likelier than any model says.
+Devnet and test mUSDC only. Halley is the oracle that settles its own markets, on CoinGecko prices, and lists every
+settlement. Pools are small. The track record shows where the odds are wrong, not only where they are right.
 
-Also submitted to the CoinGecko API × Superteam "Long Tail" hackathon (Trading & Financial Markets track) and to the
-Solana "Perps and Prediction Markets" hackathon.
+Submitted to the CoinGecko API × Superteam "Long Tail" hackathon and the Solana "Perps and Prediction Markets"
+hackathon.
 
 Data by CoinGecko. Markets on pm-AMM. Not investment advice. License: see [LICENSE](LICENSE) and
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
