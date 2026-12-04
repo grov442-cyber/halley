@@ -498,7 +498,7 @@ function renderMV() {
     m.position ? ['Insured position', `${m.position.side} ${m.position.leverage}× from ${fmtPx(m.position.entry)}`] : null,
     ['Priced by', m.source === 'engine' ? 'Halley engine' : 'open model on CoinGecko history'],
     m.coverage80 != null ? ['80% range held on history', pct(m.coverage80)] : null,
-    m.outcome ? [m.kind === 'touch' ? (m.dir === 'below' ? 'Lowest CoinGecko price' : 'Highest CoinGecko price') : 'CoinGecko price at close', fmtPx(m.settlePrice)] : ['Settles on', m.kind === 'touch' ? 'CoinGecko low/high over the period' : 'CoinGecko price at close'],
+    m.outcome ? [m.kind === 'touch' ? (m.dir === 'below' ? 'Lowest CoinGecko price' : 'Highest CoinGecko price') : 'CoinGecko price at close', fmtPx(m.settlePrice) + (m.settleProof?.at ? ` · ${m.settleProof.from ?? ''} ${new Date(m.settleProof.at).toUTCString().slice(17, 22)} UTC` : '')] : ['Settles on', m.kind === 'touch' ? 'CoinGecko low/high over the period' : 'CoinGecko price at close'],
     ['Trades through Halley', String(m.trades ?? 0)],
     pos ? ['Your position', `${pos.yes ? pos.yes.toFixed(2) + ' YES' : ''}${pos.yes && pos.no ? ' · ' : ''}${pos.no ? pos.no.toFixed(2) + ' NO' : ''}`] : null,
   ].filter(Boolean);
@@ -552,7 +552,7 @@ const CK = { asset: 'c:SOL', label: 'SOL', side: 'long', lev: 10, days: 7, res: 
 const pctS = p => p == null ? '—' : p < .001 ? '<0.1%' : p > .999 ? '>99.9%' : pct(p);
 const usdS = v => v >= 1e9 ? '$' + (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? '$' + (v / 1e6).toFixed(0) + 'M' : fmtUsd(v);
 const CKERR = { unknown_asset: 'This coin is not covered yet.', bad_stop: 'Stop must be on the losing side of the price.', bad_target: 'Target must be on the winning side of the price.',
-  bad_entry: 'Entry is too far from the price.', pool_too_thin: 'Pool too thin to insure safely (under $100K liquidity).', short_history: 'Not enough price history for this token.' };
+  bad_entry: 'Entry is too far from the price.', pool_too_thin: 'Pool too thin to insure safely (under $100K liquidity).', issuer_controls: 'Not insured: the issuer can still mint more or freeze accounts.', short_history: 'Not enough price history for this token.' };
 const ckErr = e => CKERR[e.code] || mErr(e);
 seg($('#ckSide'), b => { CK.side = b.dataset.d; runCheck(); });
 seg($('#ckDays'), b => { CK.days = +b.dataset.d; runCheck(); });
@@ -625,19 +625,37 @@ function renderCheck() {
   ].filter(Boolean);
   $('#ckFacts').innerHTML = f.map(([k, v]) => `<div><span>${esc(k)}</span><span class="num">${esc(v)}</span></div>`).join('');
   const c = r.crowd;
-  $('#ckCrowd').innerHTML = c ? [
+  $('#ckCrowdH').textContent = r.tail ? 'Long-tail check' : 'Market around it';
+  const cgRows = cgFacts(r);
+  $('#ckCrowd').innerHTML = (c ? [
     ['Strength vs the market', `${c.place} of ${c.coins}`],
     ['Open interest', `${usdS(c.oiUsd)} · ${c.oiChange24h >= 0 ? '+' : '−'}${Math.abs(c.oiChange24h * 100).toFixed(1)}% 24h`],
     ['Accounts long per short', c.globalAccountRatio?.toFixed(2)],
     ['Top traders long per short', c.topAccountRatio?.toFixed(2)],
     ['Taker buys per sell', c.takerRatio?.toFixed(2)],
     ['Futures premium to spot', (c.premium * 100).toFixed(3) + '%'],
-  ].map(([k, v]) => `<div><span>${esc(k)}</span><span class="num">${esc(v ?? '—')}</span></div>`).join('') : `<div><span>${eng ? 'No futures data right now' : 'Long-tail token: no futures market'}</span><span>—</span></div>`;
+  ] : []).concat(cgRows).map(([k, v]) => `<div><span>${esc(k)}</span><span class="num">${esc(v ?? '—')}</span></div>`).join('') || `<div><span>No market data right now</span><span>—</span></div>`;
   $('#ckTa').innerHTML = r.ta.length ? r.ta.map(s => `<div class="su"><b>${esc(s.figure)}</b> · ${esc(s.tf)} · ${esc(s.side)} · ${esc(s.verdict || '')}
       <span class="h">${s.history?.n ? `On our history (${s.history.n} cases): ${s.history.targetHit != null ? 'target hit ' + pct(s.history.targetHit, 0) + ', stop hit ' + pct(s.history.stopHit, 0) + ', ' : ''}${s.history.expectancyR != null ? (s.history.expectancyR >= 0 ? '+' : '') + s.history.expectancyR.toFixed(2) + 'R a trade' : ''}` : 'Not enough history to judge this figure.'}</span></div>`).join('')
     : `<div class="t3">${eng ? 'No clear setup right now.' : 'Engine coins only.'}</div>`;
   $('#ckInsTxt').textContent = `Pays 1 mUSDC per unit if ${a.symbol} touches ${fmtPx(L.price)} before ${new Date(r.closesAt).toUTCString().slice(5, 22)} UTC. Opens at ${pctS(L.touch)}, the engine's price.`;
   costLine();
+}
+/* CoinGecko around the trade: perps across venues, 2% order-book depth, and for the long tail the pool and holders */
+const FLAG = { thin_pool: 'thin pool', concentrated_holders: 'top 10 wallets hold most of it', mint_authority: 'more can be minted', freeze_authority: 'accounts can be frozen', young_pool: 'pool under 30 days old' };
+function cgFacts(r) {
+  const o = [], M = r.market, D = r.depth, T = r.tail;
+  if (M) { o.push(['Perps across venues', `${M.venues} venues · ${usdS(M.openInterestUsd)} open`]); if (M.fundingAvgPct != null) o.push(['Funding, average', `${M.fundingAvgPct.toFixed(4)}% · ${M.longsPay ? 'longs pay' : 'shorts pay'}`]); }
+  if (D) { o.push(['Moves it 2% down', `${usdS(D.downUsd)} on ${D.markets} markets`]); o.push(['Average spread', D.spreadPct.toFixed(3) + '%']); }
+  if (T) {
+    o.push(['Pool liquidity', usdS(T.liquidityUsd)]);
+    if (T.sale10kPct != null) o.push(['A $10K sale moves it', '≈ ' + (T.sale10kPct * 100).toFixed(T.sale10kPct < .01 ? 2 : 1) + '%']);
+    if (T.holders) o.push(['Holders', `${T.holders.toLocaleString('en')}${T.top10Pct != null ? ` · top 10 hold ${T.top10Pct.toFixed(0)}%` : ''}`]);
+    if (T.ageDays != null) o.push(['Pool age', T.ageDays < 1 ? 'under a day' : Math.round(T.ageDays) + ' days']);
+    if (T.buys24h != null) o.push(['Trades in 24h', `${T.buys24h.toLocaleString('en')} buys · ${(T.sells24h ?? 0).toLocaleString('en')} sells`]);
+    o.push(['Watch out', T.flags.length ? T.flags.map(f => FLAG[f] ?? f).join(', ') : 'nothing flagged']);
+  }
+  return o;
 }
 function costLine() {
   const r = CK.res; if (!r) return;
@@ -730,14 +748,25 @@ function posCard(p, i) {
   const h = POS.pick[i] ?? defTerm(p), pol = p.policies.find(x => x.hours === h);
   const terms = p.policies.map(x => `<button type="button" data-i="${i}" data-h="${x.hours}" aria-pressed="${x.hours === h}">${hrsText(x.hours)}<small class="num">${x.fair == null ? 'far' : pctS(x.fair)}</small></button>`).join('');
   const ins = pol ? `<div class="pc-ins"><div><b>Insure the liquidation</b>
-      <p class="t3">Pays if ${esc(p.coin)} touches ${fmtPx(L.price)} in the next ${hrsText(h)}. Covering your full ${fmtUsd(pol.payoutUsdc)} margin costs about <b class="num">${pol.costUsdc != null ? fmtUsd(pol.costUsdc) : '—'}</b> (${pol.fair == null ? 'the level is beyond the model range' : pctS(pol.fair) + ' chance + 2% fee'}). On devnet you buy test cover in mUSDC.</p></div>
+      <p class="t3">Pays if ${esc(p.coin)} touches ${fmtPx(pol.barrier ?? L.price)} in the next ${hrsText(h)}${pol.barrier && Math.abs(pol.barrier / L.price - 1) > .0005 ? ', where fees will have moved your liquidation by then' : ''}. Covering your full ${fmtUsd(pol.payoutUsdc)} margin costs about <b class="num">${pol.costUsdc != null ? fmtUsd(pol.costUsdc) : '—'}</b> (${pol.fair == null ? 'the level is beyond the model range' : pctS(pol.fair) + ' chance + 2% fee'}). On devnet you buy test cover in mUSDC.</p></div>
       <div class="pc-terms" role="group" aria-label="Policy term">${terms}</div>
       <label class="amt"><span>Cover</span><input id="pcCov${i}" type="number" min="1" max="50" step="1" value="20" inputmode="decimal"><span class="t3">mUSDC</span></label>
       <button class="btn btn-acc pc-buy" data-i="${i}" type="button" ${pol.fair == null || pol.fair < .01 ? 'disabled' : ''}>${pol.fair == null ? 'Too far to price' : pol.fair < .01 ? 'Under 1%: not worth it' : 'Insure ' + hrsText(h)}</button></div>` : '';
   return `<div class="panel pc">${head}
     <div class="pc-m"><div><span class="k">Mark</span><b class="num">${fmtPx(p.mark)}</b></div><div><span class="k">Liquidation</span><b class="num">${fmtPx(L.price)}</b><small class="t3 num">${(L.distance * 100).toFixed(1)}% away</small></div>
       <div><span class="k">Model</span><b>${p.model === 'engine' ? 'Halley engine' : 'open model'}</b><small class="t3 num">${L.calibration?.coverage80 != null ? `80% ranges held ${pct(L.calibration.coverage80)}` : 'CoinGecko history'}</small></div></div>
-    <div class="pc-ts">${touch}</div>${plan}${ins}</div>`;
+    <div class="pc-ts">${touch}</div>${carryNote(p)}${plan}${ins}</div>`;
+}
+/* what fees and the wider market do to this position: venue carry, and the coin's perps across venues from CoinGecko */
+function carryNote(p) {
+  const D = p.liquidation?.drift, M = p.market, out = [];
+  if (D && Math.abs(D.usdPerHour) > 1e-6) {
+    const day = D.usdPerHour * 24, last = D.levels[D.levels.length - 1];
+    out.push(day > 0 ? `<div><span class="k">Fees</span><span><b class="num">${fmtUsd(day)}</b> a day comes out of the margin (${esc(D.source)}). Liquidation moves from ${fmtPx(p.liquidation.price)} to <b class="num">${fmtPx(last)}</b> in 7 days; the odds above use the moved level.</span></div>`
+      : `<div><span class="k">Funding</span><span>This side is paid <b class="num">${fmtUsd(-day)}</b> a day (${esc(D.source)}), which moves liquidation away to ${fmtPx(last)} in 7 days.</span></div>`);
+  }
+  if (M) out.push(`<div><span class="k">Market</span><span>${esc(p.coin)} perps on ${M.venues} venues hold <b class="num">${fmtUsd(M.openInterestUsd)}</b> open interest${M.fundingAvgPct != null ? `; funding averages <b class="num">${M.fundingAvgPct.toFixed(4)}%</b>, ${M.longsPay ? 'longs pay shorts' : 'shorts pay longs'}` : ''}. <span class="t3">Data by CoinGecko</span></span></div>`);
+  return out.length ? `<div class="pc-carry">${out.join('')}</div>` : '';
 }
 async function insurePosition(i, b) {
   const p = POS.res.positions[i], h = POS.pick[i] ?? defTerm(p), pol = p.policies.find(x => x.hours === h);
@@ -745,7 +774,7 @@ async function insurePosition(i, b) {
   const cover = Math.max(1, Math.min(50, +$('#pcCov' + i).value || 0));
   b.disabled = true; b.textContent = 'Opening policy…';
   try {
-    const m = await api('/api/insure', { method: 'POST', body: JSON.stringify({ asset: p.asset, barrier: p.liquidation.price, hours: h, mark: p.mark,
+    const m = await api('/api/insure', { method: 'POST', body: JSON.stringify({ asset: p.asset, barrier: p.policies?.find(x => x.hours === h)?.barrier ?? p.liquidation.price, hours: h, mark: p.mark,
       position: { venue: p.venue, side: p.side, leverage: p.leverage, entry: p.entry, sizeUsd: p.sizeUsd } }) });
     loadLive(); await openMarketView(m.pda, m);
     const amt = $('#mkAmt'); if (amt) { amt.value = Math.max(1, Math.ceil(cover * Math.max(.01, pol.fair) / .98 * 1.05 * 100) / 100).toFixed(2); await trade('buyYes'); }
@@ -946,16 +975,16 @@ function renderQA() {
 loadQA(); setInterval(() => { if (!document.hidden) loadQA(); }, 5 * 60e3);
 
 /* ================= account: what a connected wallet sees ================= */
-let ACC = null, ACOV = null, AFEED = [], ALAST = 0;
+let ACC = null, ACOV = null, PROF = null, AFEED = [], ALAST = 0;
 const THRESH = [2, 5, 10, 15, 20, 30, 50];
 const hzLbl = h => h === 4 ? '4h' : h === 24 ? '24h' : '7d';
 async function loadAccount() {
   const on = Boolean(S.me);
   $('#account').classList.toggle('hidden', !on); $('#navAcc').classList.toggle('hidden', !on);
-  if (!on) { ACC = ACOV = null; AFEED = []; ALAST = 0; return; }
+  if (!on) { ACC = ACOV = PROF = null; AFEED = []; ALAST = 0; return; }
   $('#acAddr').textContent = S.me;
   try {
-    [ACC, ACOV] = await Promise.all([api('/api/account'), api('/api/account/cover')]);
+    [ACC, ACOV, PROF] = await Promise.all([api('/api/account'), api('/api/account/cover'), api('/api/account/profile').catch(() => null)]);
     const f = await api('/api/account/alerts'); AFEED = f.alerts; ALAST = AFEED[0]?.id ?? 0;
     renderAccount();
   } catch (e) { $('#acCover').innerHTML = `<div class="ac-empty">${esc(mErr(e))}</div>`; }
@@ -978,7 +1007,7 @@ function renderAccount() {
   if (!rows.length) acOpenPolicies();
   document.querySelectorAll('#acCover tr[data-pda]').forEach(tr => tr.addEventListener('click', () => openMarketView(tr.dataset.pda)));
   // watched wallets
-  $('#acWn').textContent = `${ACC.watches.length} of 5`;
+  $('#acWn').textContent = `${ACC.watches.length} of ${ACC.plan?.wallets ?? 5}`;
   $('#acWatch').innerHTML = ACC.watches.map(w => `<div class="w"><span class="a">${esc(short(w.address))}</span><span class="i">${w.positions ? `${w.positions} open${w.worst ? ` · highest ${hzLbl(ACC.settings.horizon)} ${p1(w.worst.t)}, ${esc(w.worst.name)}` : ''}` : 'no open positions'}</span>
     <button data-open="${esc(w.address)}">Open</button><button data-rm="${esc(w.address)}">Remove</button></div>`).join('')
     || `<div class="w"><span class="i">Add a wallet and Halley checks its positions for you${S.me ? `. <button class="lnk" data-add="${S.me}">Watch this wallet</button>` : ''}</span></div>`;
@@ -992,7 +1021,7 @@ function renderAccount() {
   $('#acSet').innerHTML = `
     <div class="row"><span>Horizon<small>the chance you are alerted on</small></span><div class="chips">${[4, 24, 168].map(h => `<button class="chip ${s.horizon === h ? 'on' : ''}" data-hz="${h}">${hzLbl(h)}</button>`).join('')}</div></div>
     <div class="row"><span>Thresholds<small>alert when the chance crosses</small></span><div class="chips">${THRESH.map(x => `<button class="chip ${s.thresholds.includes(x) ? 'on' : ''}" data-th="${x}">${x}%</button>`).join('')}</div></div>
-    <div class="row"><span>Check every</span><div class="chips">${[5, 10, 30, 60].map(x => `<button class="chip ${s.everyMin === x ? 'on' : ''}" data-ev="${x}">${x}m</button>`).join('')}</div></div>
+    <div class="row"><span>Check every</span><div class="chips">${(ACC.plan?.every ?? [5, 10, 30, 60]).map(x => `<button class="chip ${s.everyMin === x ? 'on' : ''}" data-ev="${x}">${x}m</button>`).join('')}</div></div>
     <div class="row"><span>Risk back down</span><input type="checkbox" class="sw" data-k="riskDown" ${s.riskDown ? 'checked' : ''}></div>
     <div class="row"><span>Opened and closed positions</span><input type="checkbox" class="sw" data-k="openClose" ${s.openClose ? 'checked' : ''}></div>
     <div class="row"><span>Quiet hours<small>your local time</small></span><span><select id="qFrom">${Array.from({ length: 24 }, (_, h) => `<option ${s.quiet.from === h ? 'selected' : ''}>${h}</option>`).join('')}</select> to <select id="qTo">${Array.from({ length: 24 }, (_, h) => `<option ${s.quiet.to === h ? 'selected' : ''}>${h}</option>`).join('')}</select> <input type="checkbox" class="sw" id="qOn" ${s.quiet.on ? 'checked' : ''}></span></div>
@@ -1015,6 +1044,7 @@ function renderAccount() {
   if ($('#tgUn')) $('#tgUn').onclick = async () => { ACC = await api('/api/account/tg-unlink', { method: 'POST', body: '{}' }); renderAccount(); };
   renderFeed();
   renderSetup(rows);
+  renderProfile();
 }
 /* empty cover: the live policies anyone can join right now */
 async function acOpenPolicies() {
@@ -1146,4 +1176,70 @@ if (new URLSearchParams(location.search).has('linked')) {
 (async () => {
   try { const q = await api('/api/quality'); const x = q.back?.open?.all; if (x?.n) { $('#heroCov').textContent = `${Math.round(x.said * 100)}% → ${Math.round(x.happened * 100)}%`; $('#heroCovL').textContent = `said vs happened, ${x.n.toLocaleString('en')} checks on history`; } } catch {}
   try { const h = await api('/api/health'); if (h.coins) $('#nCoins').textContent = h.coins; } catch {}
+})();
+
+/* ---------------- profile: who you are on Halley, how your cover went, your own perps, your plan ---------------- */
+
+const mu = v => (v ?? 0).toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const sgn = v => `${v > .005 ? '+' : v < -.005 ? '−' : ''}${mu(Math.abs(v))}`;
+const hue = a => [...a].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+function renderProfile() {
+  const P = PROF, el = $('#acProf'); if (!el) return;
+  if (!P) { el.classList.add('hidden'); return; }
+  el.classList.remove('hidden');
+  const since = new Date(P.since).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  const pro = P.plan.id === 'pro';
+  const cell = (k, v, s, cls = '') => `<div><div class="k">${k}</div><div class="v num ${cls}">${v}</div><small>${s}</small></div>`;
+  const I = P.insured, U = P.underwrote, A = P.activity;
+  el.innerHTML = `<div class="ac-id"><span class="ac-ava" style="--h:${hue(P.address)}">${esc(P.address.slice(0, 2))}</span>
+      <div><b class="num">${esc(short(P.address))}</b><small>Since ${since}<span class="ac-badge ${pro ? 'pro' : ''}">${esc(P.plan.name)}</span>${P.telegram ? '<span class="ac-badge">Telegram</span>' : ''}</small></div></div>
+    <div class="ac-kpis">
+      ${cell('Net result', sgn(P.total.result), `mUSDC${P.total.claimable > .005 ? ` · ${mu(P.total.claimable)} to claim` : ''}`, P.total.result > .005 ? 'pnl-p' : P.total.result < -.005 ? 'pnl-n' : '')}
+      ${cell('Insured', I.n, I.n ? `paid ${mu(I.paid)} · back ${mu(I.back)}` : 'no cover bought yet')}
+      ${cell('Underwrote', U.n, U.n ? `result ${sgn(U.result)} · ${U.won} of ${U.settled} kept` : 'no cover sold yet')}
+      ${cell('Traded', mu(A.volume), `${A.trades} trades · ${mu(A.feesPaid)} fees`)}
+    </div>`;
+  // the signed-in wallet's own perps, if it has any
+  const pp = $('#acPerps'), ps = P.perps?.positions ?? [];
+  pp.classList.toggle('hidden', !ps.length);
+  if (ps.length) pp.innerHTML = `<div class="ac-h"><h3>Your perps</h3><span class="t3 small">this wallet on ${P.perps.venue === 'hyperliquid' ? 'Hyperliquid' : 'Jupiter Perps'}</span></div>
+    <table class="stack"><thead><tr><th>Position</th><th class="r">Size</th><th class="r">Liquidation</th><th class="r">4h</th><th class="r">24h</th><th class="r">7d</th></tr></thead><tbody>${ps.map(p => {
+      const L = p.liquidation;
+      return `<tr><td>${av(p.coin)}<b>${esc(p.coin)}</b> <span class="t3">${esc(p.side)}${p.leverage ? ` ${Number(p.leverage).toFixed(1)}×` : ''}</span></td>
+        <td class="r num">${p.sizeUsd ? '$' + Math.round(p.sizeUsd).toLocaleString('en') : '—'}</td>
+        <td class="r num">${L ? (L.note ? 'at or past' : '$' + Number(L.price.toPrecision(5)) + ` <span class="t3">${(L.distance * 100).toFixed(1)}%</span>`) : '—'}</td>
+        ${[0, 1, 2].map(k => `<td class="r num">${L?.touch ? p1(L.touch[k]) : '—'}</td>`).join('')}</tr>`; }).join('')}</tbody></table>`;
+  // plan
+  const pl = $('#acPlan'), until = P.plan.until ? new Date(P.plan.until).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
+  const feat = [[`${pro ? 25 : 5} watched wallets`, `${P.plan.watching} in use`], [`Checks every ${pro ? 'minute' : '5 minutes'}`, pro ? 'fastest' : 'Pro: every minute'], ['Alerts on the site and in Telegram', '']];
+  pl.innerHTML = `<div class="ac-h"><h3>Plan</h3><span class="ac-badge ${pro ? 'pro' : ''}">${pro ? `Pro until ${until}` : 'Free'}</span></div>
+    <ul class="pl-f">${feat.map(([a, b]) => `<li><svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></svg><span>${a}</span><small>${b}</small></li>`).join('')}</ul>
+    <div class="pl-cta"><button class="btn ${pro ? 'btn-2' : 'btn-acc'}" id="plGo">${pro ? `Extend 30 days · ${P.plan.price} mUSDC` : `Go Pro · ${P.plan.price} mUSDC a month`}</button>
+    <small class="t3">Paid from this wallet to the Halley treasury, one signature.</small></div>`;
+  $('#plGo').onclick = async ev => {
+    const b = ev.currentTarget, was = b.textContent; b.disabled = true; b.textContent = 'Waiting for your signature…';
+    try {
+      const prep = await api('/api/account/pro', { method: 'POST', body: '{}' });
+      b.textContent = 'Paying on Solana…';
+      const r = await signAndSend(prep);
+      toast(`Pro is on until ${new Date(r.until).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`);
+      await loadAccount(); refreshBal();
+    } catch (e) { toast(mErr(e)); b.disabled = false; b.textContent = was; }
+  };
+}
+
+/* how Halley earns: live numbers from its own records */
+(() => {
+  const sec = $('#earn'); if (!sec) return;
+  const load = async () => {
+    try {
+      const r = await api('/api/revenue');
+      $('#evCreator').textContent = mu(r.earned.creator); $('#evVol').textContent = mu(r.volume.all) + ' mUSDC';
+      $('#evPro').textContent = mu(r.earned.pro); $('#evProN').textContent = r.pro.active; $('#evPrice').textContent = r.model.pro.price;
+      $('#evTot').textContent = mu(r.earned.total) + ' mUSDC'; $('#ev7').textContent = mu(r.earned.creator7d) + ' mUSDC';
+      $('#evMk').textContent = r.markets.opened.toLocaleString('en'); $('#evTr').textContent = r.volume.traders.toLocaleString('en');
+      if (r.treasury) $('#evTreas').href = `https://solscan.io/account/${r.treasury}?cluster=devnet`;
+    } catch {}
+  };
+  new IntersectionObserver((es, o) => { if (es.some(e => e.isIntersecting)) { load(); o.disconnect(); } }, { rootMargin: '300px' }).observe(sec);
 })();

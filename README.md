@@ -98,7 +98,11 @@ credited "Data by CoinGecko" where shown.
 | `/coins/{id}/ohlc/range` (hourly) | **settlement** and **scoring**: hourly highs and lows inside a policy's term |
 | `/coins/{id}/market_chart/range` | the finest prices at the edges of a term (5-minute points for terms up to a day) |
 | `/onchain/search/pools`, `/onchain/networks/solana/tokens/{mint}/pools` | any Solana token: main pool by volume, liquidity (pools under $100K are not insured), price |
-| `/onchain/networks/solana/pools/{pool}/ohlcv/day` and `/hour` | history and settlement for long-tail Solana tokens |
+| `/onchain/networks/solana/pools/{pool}/ohlcv/day` and `/hour` | history for long-tail Solana tokens |
+| `/onchain/networks/solana/pools/{pool}/ohlcv/minute` (1, 5, 15) | **settlement** of long-tail policies on the pool's own minute candles; the candle that decided it is stored and shown |
+| `/onchain/networks/solana/tokens/{mint}/info`, `/onchain/networks/solana/pools/{pool}` | long-tail check: holders and top-10 share, mint and freeze authority, pool age, 24h trades, what a $10K sale does to the price |
+| `/derivatives` | the coin's perpetuals across venues: open interest and average funding, next to every position and trade check |
+| `/coins/{id}/tickers?depth=true` | order-book depth: dollars that move the price 2% on the coin's ten busiest markets |
 
 ## How Solana is used
 
@@ -110,6 +114,27 @@ credited "Data by CoinGecko" where shown.
   message it built; a changed transaction is refused. New wallets with no devnet SOL get the fee sponsored.
 - **Blinks** (Solana Actions): every policy and market is a Blink, so cover can be bought or sold from X, Telegram
   or Discord.
+
+## How Halley earns
+
+Two sources, both on Solana, both live on devnet and shown on the site with numbers from Halley's records:
+
+1. **1% of every trade.** pm-AMM takes 2% of the USDC side of each trade and pays half to the market's creator.
+   Halley creates every policy and market, so the program pays Halley 1% of the volume as it happens. Policies open at
+   the engine's price, so Halley earns on volume, not on a spread against the user.
+2. **Pro plan, 9 mUSDC for 30 days.** Free watches 5 wallets and checks every 5 minutes; Pro watches 25 and checks
+   every minute. The user pays from their own wallet with one signature, straight to the treasury; the server extends
+   the plan only after the transfer confirms.
+
+Every signed-in wallet has a profile (site and Telegram app): plan, cover bought and its result, cover sold and its
+result, volume and fees paid, and the risk of the wallet's own perps.
+
+## Fees move the liquidation price
+
+A perp's liquidation price is not fixed: fees are taken from the margin while it is open. Halley moves the level each
+horizon has to hold by the venue's own carry: Jupiter's borrow fee (average since the position opened) and
+Hyperliquid's current hourly funding (longs pay when positive, shorts receive). The odds for 4 hours, a day and a week
+use the moved level, and a policy covers the level the fees will have reached by its end.
 
 ## Venues
 
@@ -131,14 +156,15 @@ watches a wallet, opens a 10-minute policy, buys cover and sells cover with wall
 transaction and a forged signature are refused, waits for Halley to settle it on CoinGecko, receives the settlement
 alert, claims on chain and checks the result in the account.
 
-**Last run** (4 Dec 2026, against https://halley.live): all 26 steps passed in about 11 minutes. Highlights:
-a live SOL short at 13.3× priced at under 0.1% for 4 hours and 24 hours and about 19% for 7 days; a 10× SOL long
-checked at 29.7% for a week with 5.5× as the safe leverage; POPCAT priced by its mint from pool history; a
-10-minute policy opened at the engine's 2.6%, 45.28 YES bought for 2 mUSDC with the fee sponsored, NO bought for
-1 mUSDC; a changed transaction refused (`tx_changed`), a forged SIWS signature refused (401), a forged Telegram
-initData refused (401); Halley settled the policy on CoinGecko 12 seconds after the close, the settlement alert
-reached the account feed, the winning side was claimed on chain, and the account showed paid 3, got back 1.05,
-result −1.95.
+**Last run** (4 Dec 2026, against https://halley.live): all 29 steps passed in about 11 minutes. Highlights:
+a live SOL short at 13.3× priced at under 0.1% for 4 hours and 24 hours and about 16% for 7 days; a 10× SOL long
+checked at 29.7% for a week with 5.5× as the safe leverage; POPCAT priced by its mint from pool history; the Free plan
+refused one-minute checks, then Pro was paid with one wallet signature (9 mUSDC to the treasury) and one-minute checks
+turned on; a 10-minute policy opened at the engine's 3.7%, 36.55 YES bought for 2 mUSDC with the fee sponsored, NO
+bought for 1 mUSDC; a changed transaction refused (`tx_changed`), a forged SIWS signature refused (401); Halley settled
+the policy on CoinGecko 3 seconds after the close, the settlement alert reached the account feed, the winning side was
+claimed on chain, the account showed paid 3, got back 1.06, result −1.94, the profile added it up (2 trades, plan Pro)
+and the public revenue page showed the creator fees and the Pro payment.
 
 The script lives in the private app repository with the rest of the server code.
 

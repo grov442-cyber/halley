@@ -314,6 +314,47 @@ async function touchOf(a: Asset, barrier: number, hours: number, closes?: number
   return { p: r.touch, source: r.source };
 }
 
+/* ---------------- CoinGecko context for a trade: depth for listed coins, pool and holder checks for the long tail ---------------- */
+/** Order-book depth from CoinGecko tickers: dollars it takes to move the price 2% on the coin's ten busiest markets. */
+async function cgDepth(sym: string) {
+  return cached("depth:" + sym, 10 * 60e3, async () => {
+    const { id } = await cgCoin(sym);
+    const j = await cg(`/coins/${id}/tickers?depth=true&order=volume_desc&page=1`);
+    const ts = (j.tickers ?? []).filter((t: any) => Number(t.cost_to_move_down_usd) > 0 && !t.is_stale && !t.is_anomaly).slice(0, 10);
+    if (!ts.length) return null;
+    return { markets: ts.length, downUsd: ts.reduce((s: number, t: any) => s + Number(t.cost_to_move_down_usd), 0), upUsd: ts.reduce((s: number, t: any) => s + Number(t.cost_to_move_up_usd || 0), 0),
+      spreadPct: ts.reduce((s: number, t: any) => s + Number(t.bid_ask_spread_percentage || 0), 0) / ts.length, source: "CoinGecko tickers, 2% depth" };
+  });
+}
+/** Long tail: what can make a small token jump that its price history does not show. Facts from CoinGecko onchain, no score of our own. */
+async function tailCheck(mint: string) {
+  return cached("tail:" + mint, 10 * 60e3, async () => {
+    const t = await tokenInfo(mint);
+    const [info, pool] = await Promise.all([
+      cg(`/onchain/networks/solana/tokens/${mint}/info`).catch(() => null),
+      cg(`/onchain/networks/solana/pools/${t.pool}`).catch(() => null),
+    ]);
+    const ia = info?.data?.attributes ?? {}, pa = pool?.data?.attributes ?? {};
+    const top10 = Number(ia.holders?.distribution_percentage?.top_10);
+    const ageDays = pa.pool_created_at ? (Date.now() - Date.parse(pa.pool_created_at)) / 864e5 : null;
+    const tx = pa.transactions?.h24 ?? {};
+    const sale10k = t.liquidityUsd > 0 ? 10_000 / (t.liquidityUsd / 2) : null;      // constant-product pool: a $10K sale against half the reserve
+    const flags: string[] = [];
+    if (t.liquidityUsd < 250_000) flags.push("thin_pool");
+    if (Number.isFinite(top10) && top10 > 50) flags.push("concentrated_holders");
+    if (ia.mint_authority && ia.mint_authority !== "no") flags.push("mint_authority");
+    if (ia.freeze_authority && ia.freeze_authority !== "no") flags.push("freeze_authority");
+    if (ageDays != null && ageDays < 30) flags.push("young_pool");
+    return { liquidityUsd: t.liquidityUsd, volume24hUsd: Number(pa.volume_usd?.h24) || null, sale10kPct: sale10k, holders: Number(ia.holders?.count) || null,
+      top10Pct: Number.isFinite(top10) ? top10 : null, gtScore: Number(ia.gt_score) || null, ageDays, buys24h: Number(tx.buys) || null, sells24h: Number(tx.sells) || null,
+      flags, source: "CoinGecko onchain" };
+  });
+}
+/** Underwriters are not asked to cover a token whose issuer can still mint more or freeze accounts: that risk is not in any price history. */
+async function issuerGuard(mint: string) {
+  const t = await tailCheck(mint).catch(() => null);
+  if (t?.flags.includes("mint_authority") || t?.flags.includes("freeze_authority")) throw new HttpError(422, "issuer_controls");
+}
 async function checkTrade(b: any) {
   const a = await assetInfo(String(b.asset ?? ""));
   const side: "long" | "short" = b.side === "short" ? "short" : "long";
@@ -329,12 +370,16 @@ async function checkTrade(b: any) {
   const hours = days ? days * 24 : 1 / 6;
   const closes = a.engine ? undefined : await assetCloses(a);
   const hz = days >= 4 ? "7D" : "1D";
-  const [risk, st, tg, ex, ta] = await Promise.all([
+  const isMajor = a.key.startsWith("c:");
+  const [risk, st, tg, ex, ta, depth, tail, market] = await Promise.all([
     riskOf(a, side, entry, leverage, hours, closes),
     stop ? touchOf(a, stop, hours, closes) : null,
     target ? touchOf(a, target, hours, closes) : null,
     a.engine ? engine(`/v1/exchange?asset=${a.engine}&horizon=${hz}`) : null,
     a.engine ? engine(`/v1/ta?asset=${a.engine}`) : null,
+    isMajor ? cgDepth(a.symbol).catch(() => null) : null,
+    !isMajor ? tailCheck(a.key).catch(() => null) : null,
+    isMajor ? cgDerivs(a.symbol).catch(() => null) : null,
   ]);
   const dS = stop ? Math.abs(Math.log(stop / a.price)) : 0, dT = target ? Math.abs(Math.log(target / a.price)) : 0;
   const liqDist = Math.abs(Math.log(risk.liquidationPrice / a.price));
@@ -351,6 +396,7 @@ async function checkTrade(b: any) {
     ta: ta && !ta.noSetup ? (ta.setups ?? []).slice(0, 3).map((s: any) => ({ side: s.side, tf: s.tf, figure: s.figure?.name, state: s.figure?.state,
       verdict: s.verdict?.text, entry: s.entry, target: s.target, stop: s.stop, rr: s.rr, alignment: s.alignment,
       history: s.measured ? { n: s.measured.n, targetHit: s.measured.targetHit ?? null, stopHit: s.measured.stopHit ?? null, expectancyR: s.measured.expectancyR ?? null } : null })) : [],
+    depth, tail, market,
     insurance: { barrier: risk.liquidationPrice, dir: side === "long" ? "below" : "above", fair: risk.touch,
       seedBps: Math.max(100, Math.min(9900, Math.round(risk.touch * 10000))) },
   };
@@ -365,6 +411,40 @@ async function touchSafe(a: Asset, barrier: number, hours: number) {
   try { return (await touchOf(a, barrier, hours)).p; }
   catch (e) { if (e instanceof HttpError && e.status === 400) return null; throw e; } // level further than 1x away: outside the model range
 }
+/* ---------------- carry: fees and funding move the liquidation price while you hold ----------------
+   Venue accounting, not a model: every dollar of fee taken from the margin moves the liquidation price by 1/qty toward the price.
+   Jupiter: the borrow fee the position has paid since it opened, per hour. Hyperliquid: the coin's hourly funding now
+   (longs pay when it is positive, shorts receive it). */
+function carryOf(p: any): { usdPerHour: number; ratePerHour: number; source: string } | null {
+  if (!(p.sizeUsd > 0)) return null;
+  if (p.venue === "jupiter" && Number.isFinite(p.borrowHourly) && p.borrowHourly > 0)
+    return { usdPerHour: p.sizeUsd * p.borrowHourly, ratePerHour: p.borrowHourly, source: "Jupiter borrow rate, current hourly" };
+  if (p.venue === "jupiter") {
+    const hrs = p.openedAt ? (Date.now() - Date.parse(p.openedAt)) / 3600e3 : 0, paid = Number(p.fees?.borrowUsd) || 0;
+    if (hrs < 1 || !(paid > 0)) return null;
+    return { usdPerHour: paid / hrs, ratePerHour: paid / hrs / p.sizeUsd, source: "Jupiter borrow fee, average since the position opened" };
+  }
+  if (p.venue === "hyperliquid" && Number.isFinite(p.fundingHourly)) {
+    const rate = p.fundingHourly * (p.side === "long" ? 1 : -1);
+    return { usdPerHour: p.sizeUsd * rate, ratePerHour: rate, source: "Hyperliquid funding, current hourly rate" };
+  }
+  return null;
+}
+const liqAfter = (p: any, liq: number, c: ReturnType<typeof carryOf>, h: number) =>
+  !c || !(p.qty > 0) ? liq : p.side === "long" ? liq + c.usdPerHour * h / p.qty : liq - c.usdPerHour * h / p.qty;
+/** CoinGecko derivatives: the coin's perpetuals across venues. Open interest and funding as CoinGecko lists them. */
+async function cgDerivs(sym: string) {
+  const all: any[] = await cached("cg:derivs", 10 * 60e3, () => cg(`/derivatives`));
+  const S = sym.toUpperCase().replace(/^\$/, "");
+  const rows = (all ?? []).filter((d: any) => d.contract_type === "perpetual" && String(d.index_id ?? "").toUpperCase() === S && Number(d.open_interest) > 0);
+  if (!rows.length) return null;
+  const oi = rows.reduce((s, d) => s + Number(d.open_interest), 0);
+  const fr = rows.filter((d: any) => Number.isFinite(Number(d.funding_rate)));
+  const fundingAvg = fr.length ? fr.reduce((s, d) => s + Number(d.funding_rate) * Number(d.open_interest), 0) / fr.reduce((s, d) => s + Number(d.open_interest), 0) : null;
+  const top = [...rows].sort((a, b) => Number(b.open_interest) - Number(a.open_interest)).slice(0, 4)
+    .map((d: any) => ({ market: String(d.market).replace(/ \(Futures\)| Futures/i, ""), oiUsd: Number(d.open_interest), funding: Number.isFinite(Number(d.funding_rate)) ? Number(d.funding_rate) : null, basis: Number(d.basis) || null }));
+  return { venues: rows.length, openInterestUsd: oi, fundingAvgPct: fundingAvg, longsPay: fundingAvg != null ? fundingAvg > 0 : null, top, source: "CoinGecko derivatives" };
+}
 async function positionCard(p: any) {
   const sym = String(p.coin).toUpperCase();
   let a: Asset;
@@ -376,7 +456,12 @@ async function positionCard(p: any) {
   const base = { ...p, covered: true, asset: "c:" + sym, mark: spot, cgPrice: a.price, model: a.engine ? "engine" : "open" };
   if (!(liq > 0)) return { ...base, liquidation: null };
   if (p.side === "long" ? liq >= spot : liq <= spot) return { ...base, liquidation: { price: liq, distance: 0, touch: [1, 1, 1], note: "at_or_past_liquidation" } };
-  const touch = await Promise.all(HORIZONS.map(h => touchSafe(A, liq, h)));
+  // the level each horizon has to hold: today's liquidation price moved by the fees or funding of that many hours
+  const carry = carryOf(p);
+  const levels = HORIZONS.map(h => liqAfter(p, liq, carry, h));
+  const crossed = (L: number) => p.side === "long" ? L >= spot : L <= spot;
+  const touch = await Promise.all(HORIZONS.map((h, i) => crossed(levels[i]) ? 1 : touchSafe(A, levels[i], h)));
+  const market = await cgDerivs(sym).catch(() => null);
   const r24 = await riskOf(A, p.side, spot, Math.max(1, Math.min(100, Number(p.leverage) || 2)), 24);
   const safeLev = r24.maxLeverage;
   const safe = safeLev ? safeBarrier(spot, p.side, safeLev) : null;
@@ -388,11 +473,13 @@ async function positionCard(p: any) {
   }
   const cover = p.collateralUsd > 0 ? Number(p.collateralUsd.toFixed(2)) : null;   // pays back the margin if the level is touched
   const policies = cover ? await Promise.all(POLICY_HOURS.map(async h => {
-    const f = h === 4 ? touch[0] : h === 24 ? touch[1] : h === 168 ? touch[2] : await touchSafe(A, liq, h);
-    return { hours: h, fair: f, payoutUsdc: cover, costUsdc: f != null ? cover * f / 0.98 : null };
+    const L = liqAfter(p, liq, carry, h);   // the policy covers the level the fees will have moved liquidation to by its end
+    const f = h === 4 ? touch[0] : h === 24 ? touch[1] : h === 168 ? touch[2] : crossed(L) ? 1 : await touchSafe(A, L, h);
+    return { hours: h, barrier: Number(L.toPrecision(6)), fair: f, payoutUsdc: cover, costUsdc: f != null ? cover * f / 0.98 : null };
   })) : [];
   return { ...base, liquidation: { price: liq, distance: Math.abs(Math.log(liq / spot)), touch, horizons: HORIZONS,
-    source: r24.source, calibration: r24.calibration }, plan: { ...plan, safe: !tooClose }, policies };
+    drift: carry ? { usdPerHour: carry.usdPerHour, ratePerHour: carry.ratePerHour, levels, source: carry.source } : null,
+    source: r24.source, calibration: r24.calibration }, plan: { ...plan, safe: !tooClose }, policies, market };
 }
 async function positionsReport(address: string) {
   let raw: any;
@@ -405,7 +492,7 @@ async function positionsReport(address: string) {
 }
 
 /* ---------------- path extremes for touch markets (settlement) ---------------- */
-async function pathExtreme(key: string, from: Date, to: Date, dir: string): Promise<number> {
+async function pathExtreme(key: string, from: Date, to: Date, dir: string, proof?: any): Promise<number> {
   const lo = dir === "below";
   if (key.startsWith("c:")) {
     const { id } = await cgCoin(key.slice(2).toUpperCase());
@@ -414,16 +501,30 @@ async function pathExtreme(key: string, from: Date, to: Date, dir: string): Prom
     const candles = (await qaPath(id, +from, +to)).filter(r => r.t - 3600e3 >= +from - 60e3 && r.t <= +to + 60e3);
     const j = await cg(`/coins/${id}/market_chart/range?vs_currency=usd&from=${Math.floor(+from / 1000)}&to=${Math.ceil(+to / 1000)}`);
     const px = (j.prices ?? []).filter((p: number[]) => p[0] >= +from - 60e3 && p[0] <= +to + 60e3).map((p: number[]) => Number(p[1])).filter((v: number) => v > 0);
-    const vals = [...px, ...candles.map(r => lo ? r.l : r.h)];
-    if (!vals.length) throw new Error("no_path");
-    return lo ? Math.min(...vals) : Math.max(...vals);
+    const pts = [...(j.prices ?? []).filter((p: number[]) => p[0] >= +from - 60e3 && p[0] <= +to + 60e3 && Number(p[1]) > 0).map((p: number[]) => ({ t: p[0], v: Number(p[1]), s: "price" })),
+      ...candles.map(r => ({ t: r.t, v: lo ? r.l : r.h, s: "hourly candle" }))];
+    if (!pts.length) throw new Error("no_path");
+    const best = pts.reduce((a, b) => (lo ? b.v < a.v : b.v > a.v) ? b : a);
+    if (proof) Object.assign(proof, { at: new Date(best.t).toISOString(), from: best.s, source: `CoinGecko /coins/${id}`, points: pts.length });
+    return best.v;
   }
+  // long tail: the pool's own minute candles from CoinGecko onchain (1-minute up to 15 hours, then 5 and 15), hourly as a fallback
   const t = await tokenInfo(key);
-  const hours = Math.ceil((+to - +from) / 3600e3) + 2;
-  const j = await cg(`/onchain/networks/solana/pools/${t.pool}/ohlcv/hour?aggregate=1&limit=${Math.min(1000, hours)}&currency=usd&token=${key}`);
-  const rows: number[][] = (j.data?.attributes?.ohlcv_list ?? []).filter((r: number[]) => r[0] * 1000 >= +from - 3600e3 && r[0] * 1000 <= +to);
+  const mins = Math.max(1, (+to - +from) / 60e3), agg = mins <= 900 ? 1 : mins <= 4500 ? 5 : 15;
+  let rows: number[][] = [], tf = `${agg}-minute`;
+  try {
+    const j = await cg(`/onchain/networks/solana/pools/${t.pool}/ohlcv/minute?aggregate=${agg}&limit=${Math.min(1000, Math.ceil(mins / agg) + 4)}&currency=usd&token=${key}&before_timestamp=${Math.ceil(+to / 1000) + 60}`);
+    rows = (j.data?.attributes?.ohlcv_list ?? []).filter((r: number[]) => r[0] * 1000 >= +from - agg * 60e3 && r[0] * 1000 <= +to);
+  } catch {}
+  if (!rows.length) {
+    tf = "hourly";
+    const j = await cg(`/onchain/networks/solana/pools/${t.pool}/ohlcv/hour?aggregate=1&limit=${Math.min(1000, Math.ceil(mins / 60) + 2)}&currency=usd&token=${key}`);
+    rows = (j.data?.attributes?.ohlcv_list ?? []).filter((r: number[]) => r[0] * 1000 >= +from - 3600e3 && r[0] * 1000 <= +to);
+  }
   if (!rows.length) throw new Error("no_path");
-  return lo ? Math.min(...rows.map(r => Number(r[3]))) : Math.max(...rows.map(r => Number(r[2])));
+  const best = rows.reduce((a, b) => (lo ? Number(b[3]) < Number(a[3]) : Number(b[2]) > Number(a[2])) ? b : a);
+  if (proof) Object.assign(proof, { at: new Date(best[0] * 1000).toISOString(), from: `${tf} candle`, source: `CoinGecko onchain pool ${t.pool}`, points: rows.length });
+  return Number(lo ? best[3] : best[2]);
 }
 
 /* ---------------- markets on pm-AMM (Solana devnet) ---------------- */
@@ -450,7 +551,7 @@ async function chainState(pdas: string[]) {
 function publicMarket(r: any, s?: any) {
   return { pda: r.pda, marketId: Number(r.market_id), mint: r.mint, symbol: r.symbol, question: r.question, dir: r.dir, strike: r.strike,
     spot: r.spot, days: r.days, fair: r.fair, seedBps: r.seed_bps, source: r.source, coverage80: r.coverage80, liquidity: r.liquidity_usdc,
-    creator: r.creator, tx: r.tx, createdAt: r.created_at, endAt: r.end_at, settledAt: r.settled_at, settlePrice: r.settle_price, outcome: r.outcome,
+    creator: r.creator, tx: r.tx, createdAt: r.created_at, endAt: r.end_at, settledAt: r.settled_at, settlePrice: r.settle_price, settleProof: r.settle_proof ?? null, outcome: r.outcome,
     crowd: s && !s.resolved ? s.price : null, poolLiquidity: s?.liquidity ?? null, resolvedOnChain: s?.resolved ?? null,
     trades: r.trades != null ? Number(r.trades) : undefined, kind: r.kind ?? "close", position: r.position ?? null };
 }
@@ -512,6 +613,7 @@ async function openInsurance(creator: string, b: any) {
   const [{ n: allToday }] = await q(`select count(*)::int n from markets where created_at > now() - interval '1 day'`);
   if (allToday >= GLOBAL_DAY) throw new HttpError(429, "market_limit_global");
   if (c.asset.liquidityUsd != null && !c.asset.engine && c.asset.liquidityUsd < 100_000) throw new HttpError(422, "pool_too_thin");
+  if (c.tail) await issuerGuard(c.asset.key);
   const barrier = Number(c.insurance.barrier.toPrecision(5)), dir = c.insurance.dir, days = c.days;
   const dup = await q(`select pda from markets where kind = 'touch' and mint = $1 and dir = $2 and abs(strike - $3) / $3 < 0.002 and days = $4
     and settled_at is null and created_at > now() - interval '1 hour'`, [c.asset.key, dir, barrier, days]);
@@ -542,6 +644,7 @@ async function openPolicy(creator: string, b: any) {
   const barrier = Number(Number(b.barrier).toPrecision(5));
   if (!(barrier > 0) || Math.abs(Math.log(barrier / spot)) < 0.001) throw new HttpError(400, "bad_level");
   if (a.mint && !a.engine && (a.liquidityUsd ?? 0) < 100_000) throw new HttpError(422, "pool_too_thin");
+  if (a.mint && !a.engine) await issuerGuard(a.mint);
   const dir = barrier < spot ? "below" : "above", days = hours / 24;
   const [{ n: mineToday }] = await q(`select count(*)::int n from markets where creator = $1 and created_at > now() - interval '1 day'`, [creator]);
   if (mineToday >= PER_WALLET_DAY) throw new HttpError(429, "market_limit");
@@ -570,7 +673,24 @@ async function openPolicy(creator: string, b: any) {
 }
 
 /* trades: we build the transaction, the wallet signs, we relay only what we built */
-const pending = new Map<string, { message: string; user: string; pda: string; action: string; amount: number; shares: number | null; exp: number }>();
+const pending = new Map<string, { message: string; user: string; pda: string; action: string; amount: number; shares: number | null; exp: number; kind?: string }>();
+/* ---------------- plans: how Halley earns ----------------
+   1. Market creator share: pm-AMM takes 2% of the USDC leg of every swap and pays half to the market's creator.
+      Halley opens every policy and market, so it earns 1% of the volume, on chain, with no extra step.
+   2. Pro: a monthly plan paid in mUSDC to the treasury. More watched wallets and checks every minute. */
+const PLANS = {
+  free: { name: "Free", wallets: 5, every: [5, 10, 30, 60] },
+  pro: { name: "Pro", price: Number(process.env.PRO_PRICE ?? 9), days: 30, wallets: 25, every: [1, 5, 10, 30, 60] },
+};
+const SWAP_FEE = 0.02, CREATOR_SHARE = 0.5;
+const planOf = (a: any) => a?.plan_until && +new Date(a.plan_until) > Date.now() ? "pro" : "free";
+async function preparePro(user: string) {
+  const t = await chain.buildPayment(user, PLANS.pro.price, { sponsor: true });
+  const ref = randomBytes(12).toString("hex");
+  for (const [k, v] of pending) if (v.exp < Date.now()) pending.delete(k);
+  pending.set(ref, { message: t.message, user, pda: "", action: "pro", amount: PLANS.pro.price, shares: null, exp: Date.now() + 120e3, kind: "pro" });
+  return { ref, tx: t.tx, message: t.message, summary: { ...t.summary, plan: "pro", days: PLANS.pro.days, to: chain.treasury() } };
+}
 async function prepareTrade(user: string, b: any) {
   const pda = String(b.pda ?? ""), action = String(b.action ?? ""), amount = Number(b.amount ?? 0);
   const m = await getMarket(pda);
@@ -594,6 +714,12 @@ async function submitTrade(user: string, b: any) {
     sig = await chain.submit({ tx: b.tx, signature: b.signature, user });
   } else throw new HttpError(400, "bad_request");
   pending.delete(String(b.ref));
+  if (p.kind === "pro") {   // the payment confirmed on chain: extend the plan from today or from its current end
+    const [a] = await q(`update accounts set plan_until = greatest(coalesce(plan_until, now()), now()) + make_interval(days => $2) where address = $1 returning plan_until`, [user, PLANS.pro.days]);
+    await q(`insert into payments (wallet, kind, amount, tx, until) values ($1,'pro',$2,$3,$4) on conflict do nothing`, [user, p.amount, sig, a?.plan_until ?? null]);
+    await alertOwner(user, "plan", `<b>Halley Pro is on</b> until ${new Date(a.plan_until).toUTCString().slice(5, 16)}. Up to ${PLANS.pro.wallets} watched wallets, checks every minute.`).catch(() => {});
+    return { signature: sig, plan: "pro", until: a?.plan_until };
+  }
   await q(`insert into trades (pda, wallet, action, amount, shares, tx) values ($1,$2,$3,$4,$5,$6) on conflict do nothing`, [p.pda, user, p.action, p.amount || null, p.shares, sig]);
   cache.forEach((_, k) => { if (k.startsWith("cs:")) cache.delete(k); });
   return { signature: sig };
@@ -612,9 +738,10 @@ async function settleDue() {
     for (const m of due) {
       try {
         let price: number, yes: boolean;
+        const proof: any = {};
         if (m.kind === "touch") {
-          price = await pathExtreme(m.mint, new Date(m.created_at), new Date(m.end_at), m.dir);
-          if (Number(m.spot) > 0) price = m.dir === "below" ? Math.min(price, Number(m.spot)) : Math.max(price, Number(m.spot));   // the period starts at the opening price
+          price = await pathExtreme(m.mint, new Date(m.created_at), new Date(m.end_at), m.dir, proof);
+          if (Number(m.spot) > 0 && (m.dir === "below" ? Number(m.spot) < price : Number(m.spot) > price)) { price = Number(m.spot); Object.assign(proof, { at: new Date(m.created_at).toISOString(), from: "opening price" }); }   // the period starts at the opening price
           yes = m.dir === "below" ? price <= m.strike : price >= m.strike;
         } else {
           cache.delete("tok:" + m.mint);
@@ -622,7 +749,7 @@ async function settleDue() {
           yes = m.dir === "above" ? price > m.strike : price < m.strike;
         }
         const sig = await chain.resolveMarket(m.pda, yes ? "yes" : "no");
-        await q(`update markets set settled_at = now(), settle_price = $2, outcome = $3, settle_tx = $4, settle_error = null where pda = $1`, [m.pda, price, yes ? "yes" : "no", sig]);
+        await q(`update markets set settled_at = now(), settle_price = $2, outcome = $3, settle_tx = $4, settle_error = null, settle_proof = $5 where pda = $1`, [m.pda, price, yes ? "yes" : "no", sig, JSON.stringify(proof)]);
         alertSettled(m, yes, price).catch(e => console.error("alert settled", e?.message));
       } catch (e) {
         await q(`update markets set settle_error = $2 where pda = $1`, [m.pda, String((e as Error)?.message ?? e).slice(0, 200)]).catch(() => {});
@@ -833,7 +960,8 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
       return res.end(ic.body);
     }
     case "/api/bot": return send(res, 200, { telegram: BOT_USERNAME || null });
-    case "/api/tg/me": case "/api/tg/settings": case "/api/tg/watch": case "/api/tg/unwatch": case "/api/tg/test": return send(res, 200, await tgApi(req, url.pathname));
+    case "/api/revenue": return send(res, 200, await cached("rev", 60e3, revenue), { "cache-control": "public, max-age=60" });
+    case "/api/tg/me": case "/api/tg/profile": case "/api/tg/settings": case "/api/tg/watch": case "/api/tg/unwatch": case "/api/tg/test": return send(res, 200, await tgApi(req, url.pathname));
     case "/api/underwrite": return send(res, 200, await cached("uw", 60e3, underwrite));
     case "/api/positions/examples": {
       // only wallets that hold an open position right now
@@ -958,14 +1086,14 @@ const report = (a: string) => cached("pos:" + normA(a), 30e3, () => positionsRep
 
 /** Signal settings, one row per Telegram user. Defaults are what a new user gets. */
 const DEFAULTS = { alerts: true, horizon: 24, thresholds: [5, 15, 30], riskDown: true, openClose: true, everyMin: 10, quiet: { on: false, from: 23, to: 8 }, tz: 0 };
-function cleanSettings(s: any) {
+function cleanSettings(s: any, pro = false) {
   const o: any = { ...DEFAULTS };
   if (typeof s?.alerts === "boolean") o.alerts = s.alerts;
   if (HZ.includes(Number(s?.horizon))) o.horizon = Number(s.horizon);
   if (Array.isArray(s?.thresholds)) { const t = [...new Set(s.thresholds.map(Number).filter((x: number) => x >= 1 && x <= 90))].sort((a: any, b: any) => a - b).slice(0, 5); if (t.length) o.thresholds = t; }
   if (typeof s?.riskDown === "boolean") o.riskDown = s.riskDown;
   if (typeof s?.openClose === "boolean") o.openClose = s.openClose;
-  if ([5, 10, 30, 60].includes(Number(s?.everyMin))) o.everyMin = Number(s.everyMin);
+  if ((pro ? PLANS.pro.every : PLANS.free.every).includes(Number(s?.everyMin))) o.everyMin = Number(s.everyMin);
   if (s?.quiet && typeof s.quiet === "object") o.quiet = { on: !!s.quiet.on, from: Math.min(23, Math.max(0, Math.round(Number(s.quiet.from) || 0))), to: Math.min(23, Math.max(0, Math.round(Number(s.quiet.to) || 0))) };
   if (Number.isFinite(Number(s?.tz))) o.tz = Math.max(-840, Math.min(840, Math.round(Number(s.tz))));
   return o;
@@ -1014,6 +1142,10 @@ async function tgMe(uid: number) {
 async function tgApi(req: IncomingMessage, path: string) {
   const u = tgUser(req), uid = Number(u.id);
   if (path === "/api/tg/me") return tgMe(uid);
+  if (path === "/api/tg/profile") {   // the profile of the site account this chat is linked to
+    const [acc] = await q(`select address from accounts where tg_user = $1`, [uid]);
+    return acc ? { linked: true, ...(await cached("prof:" + acc.address, 10e3, () => profile(acc.address))) } : { linked: false, bot: BOT_USERNAME || null };
+  }
   if (req.method !== "POST") throw new HttpError(405, "method_not_allowed");
   const b = await body(req);
   if (path === "/api/tg/settings") {
@@ -1357,9 +1489,10 @@ async function accountView(owner: string) {
   const a = await acctRow(owner);
   const ws = await q(`select address, checked_at, state from acct_watches where owner = $1 order by created_at`, [owner]);
   const [{ n: unread }] = await q(`select count(*)::int n from alerts where owner = $1 and id > $2`, [owner, a.read_upto ?? 0]);
-  const s = cleanSettings(a.settings ?? {});
+  const plan = planOf(a), s = cleanSettings(a.settings ?? {}, plan === "pro");
   return {
     address: owner, settings: { ...s, telegram: a.settings?.telegram ?? true, browser: a.settings?.browser ?? false },
+    plan: { id: plan, until: a.plan_until, wallets: PLANS[plan].wallets, every: PLANS[plan].every },
     telegram: { linked: Boolean(a.tg_user), bot: BOT_USERNAME || null },
     watches: ws.map((w: any) => {
       const st = w.state ?? {}, k = HZ.indexOf(s.horizon);
@@ -1413,10 +1546,64 @@ async function accountCover(owner: string) {
     balance: w ? { sol: w.sol, usdc: w.usdc } : null,
   };
 }
+/** USDC that went through the curve, both ways: buys spend USDC, sells return it net of the fee. */
+const LEG = `case when action like 'buy%' then coalesce(amount,0) when action like 'sell%' then coalesce(shares,0) / (1 - ${SWAP_FEE}) else 0 end`;
+/** The person behind a wallet: plan, what they insured and underwrote and how it went, their own perps, their payments. */
+async function profile(owner: string) {
+  const a = await acctRow(owner);
+  const [cov, mine, pays, [t]] = await Promise.all([
+    cached("cov:" + owner, 10e3, () => accountCover(owner)),
+    report(owner).catch(() => null),
+    q(`select kind, amount, tx, until, at from payments where wallet = $1 order by at desc limit 12`, [owner]),
+    q(`select count(*)::int trades, coalesce(sum(${LEG}),0)::float vol, count(distinct pda)::int markets, min(at) first from trades where wallet = $1 and action <> 'claim'`, [owner]),
+  ]);
+  const rows: any[] = cov.rows;
+  const group = (f: (r: any) => boolean) => {
+    const g = rows.filter(f), done = g.filter(r => r.status !== "live" && r.status !== "settling");
+    return { n: g.length, live: g.length - done.length, paid: g.reduce((s, r) => s + r.spent, 0), back: g.reduce((s, r) => s + r.received + (r.status === "claimed" ? r.payout : 0), 0),
+      result: g.reduce((s, r) => s + r.pnl, 0), won: done.filter(r => r.pnl > 0.005).length, settled: done.length };
+  };
+  const plan = planOf(a);
+  const [{ n: watching }] = await q(`select count(*)::int n from acct_watches where owner = $1`, [owner]);
+  return {
+    address: owner, since: a.created_at, telegram: Boolean(a.tg_user),
+    plan: { id: plan, name: PLANS[plan].name, until: a.plan_until, wallets: PLANS[plan].wallets, watching, every: PLANS[plan].every, price: PLANS.pro.price, days: PLANS.pro.days },
+    balance: cov.balance,
+    activity: { trades: t.trades, volume: t.vol, markets: t.markets, first: t.first, feesPaid: t.vol * SWAP_FEE },
+    insured: group(r => r.kind === "touch" && r.side !== "no"),
+    underwrote: group(r => r.kind === "touch" && r.side === "no"),
+    markets: group(r => r.kind !== "touch"),
+    total: { result: rows.reduce((s, r) => s + r.pnl, 0), claimable: cov.totals.claimable },
+    perps: mine ? { venue: mine.venues[0], at: mine.at, positions: mine.positions.map((p: any) => ({ coin: p.coin, side: p.side, leverage: p.leverage, venue: p.venue,
+      sizeUsd: p.sizeUsd ?? null, mark: p.mark ?? null, liquidation: p.liquidation ? { price: p.liquidation.price, distance: p.liquidation.distance, touch: p.liquidation.touch, note: p.liquidation.note ?? null } : null })) } : null,
+    payments: pays,
+  };
+}
+/** How Halley earns, from its own records, for anyone to see. Devnet: the money is test mUSDC. */
+async function revenue() {
+  const [[t], [m], [p], [act]] = await Promise.all([
+    q(`select count(*)::int trades, count(distinct wallet)::int traders, coalesce(sum(${LEG}),0)::float vol,
+      coalesce(sum(case when at > now() - interval '7 days' then ${LEG} else 0 end),0)::float vol7 from trades where action <> 'claim'`),
+    q(`select count(*)::int n, count(*) filter (where kind = 'touch')::int policies, coalesce(sum(liquidity_usdc),0)::float seeded from markets`),
+    q(`select count(*)::int n, count(distinct wallet)::int payers, coalesce(sum(amount),0)::float got from payments where kind = 'pro'`),
+    q(`select count(*)::int n from accounts where plan_until > now()`),
+  ]);
+  const creator = SWAP_FEE * CREATOR_SHARE;
+  return {
+    network: "devnet", currency: "mUSDC", treasury: chain.treasury(),
+    model: { swapFee: SWAP_FEE, creatorShare: CREATOR_SHARE, creatorTake: creator, pro: { price: PLANS.pro.price, days: PLANS.pro.days, wallets: PLANS.pro.wallets, everyMin: 1 }, free: { wallets: PLANS.free.wallets, everyMin: 5 } },
+    volume: { all: t.vol, d7: t.vol7, trades: t.trades, traders: t.traders },
+    markets: { opened: m.n, policies: m.policies, seeded: m.seeded },
+    earned: { creator: t.vol * creator, creator7d: t.vol7 * creator, pro: p.got, total: t.vol * creator + p.got },
+    pro: { active: act.n, payments: p.n, payers: p.payers },
+    at: new Date().toISOString(),
+  };
+}
 async function accountApi(req: IncomingMessage, path: string, url: URL) {
   const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in");
   if (path === "/api/account") return accountView(me);
   if (path === "/api/account/cover") return cached("cov:" + me, 10e3, () => accountCover(me));
+  if (path === "/api/account/profile") return cached("prof:" + me, 10e3, () => profile(me));
   if (path === "/api/account/alerts") {
     const since = Math.max(0, Number(url.searchParams.get("since")) || 0);
     const rows = await q(`select id, kind, address, text, at from alerts where owner = $1 and id > $2 order by id desc limit 40`, [me, since]);
@@ -1426,7 +1613,8 @@ async function accountApi(req: IncomingMessage, path: string, url: URL) {
   const b = await body(req);
   await acctRow(me);
   if (path === "/api/account/settings") {
-    const s = { ...cleanSettings(b.settings), telegram: b.settings?.telegram !== false, browser: b.settings?.browser === true };
+    const [cur] = await q(`select plan_until from accounts where address = $1`, [me]);
+    const s = { ...cleanSettings(b.settings, planOf(cur) === "pro"), telegram: b.settings?.telegram !== false, browser: b.settings?.browser === true };
     await q(`update accounts set settings = $2 where address = $1`, [me, JSON.stringify(s)]);
     return accountView(me);
   }
@@ -1435,7 +1623,8 @@ async function accountApi(req: IncomingMessage, path: string, url: URL) {
     const a = normA(String(b.address ?? "").trim());
     if (!venues.EVM.test(a) && !venues.SOL.test(a)) throw new HttpError(400, "bad_address");
     const [{ n }] = await q(`select count(*)::int n from acct_watches where owner = $1`, [me]);
-    if (n >= ACCT_WATCH_MAX) throw new HttpError(429, "watch_limit");
+    const [cur] = await q(`select plan_until from accounts where address = $1`, [me]);
+    if (n >= PLANS[planOf(cur)].wallets) throw new HttpError(429, "watch_limit");
     const r: any = await report(a).catch(() => { throw new HttpError(502, "venue_unavailable"); });
     await q(`insert into acct_watches (owner, address, checked_at, state) values ($1,$2,now(),$3) on conflict (owner, address) do nothing`, [me, a, JSON.stringify(stateOf(r))]);
     return accountView(me);
@@ -1449,6 +1638,7 @@ async function accountApi(req: IncomingMessage, path: string, url: URL) {
     return { url: `https://t.me/${BOT_USERNAME}?start=link_${t}` };
   }
   if (path === "/api/account/tg-unlink") { await q(`update accounts set tg_user = null where address = $1`, [me]); return accountView(me); }
+  if (path === "/api/account/pro") return preparePro(me);
   if (path === "/api/account/test") { await alertOwner(me, "test", `<b>Test alert</b>\nThis is how Halley alerts look. They follow your settings in the account.`); return { ok: true }; }
   throw new HttpError(404, "not_found");
 }
@@ -1487,11 +1677,11 @@ let acctWatching = false;
 async function acctWatchTick() {
   if (acctWatching || !pool) return; acctWatching = true;
   try {
-    const rows = await q(`select w.*, a.settings from acct_watches w join accounts a on a.address = w.owner
+    const rows = await q(`select w.*, a.settings, a.plan_until from acct_watches w join accounts a on a.address = w.owner
       where w.checked_at is null or w.checked_at < now() - make_interval(mins => coalesce((a.settings->>'everyMin')::int, 10)) - interval '30 seconds'
       order by w.checked_at nulls first limit 40`);
     for (const w of rows) {
-      const s = cleanSettings(w.settings ?? {});
+      const s = cleanSettings(w.settings ?? {}, planOf(w) === "pro");
       let r: any;
       try { r = await report(w.address); } catch { continue; }
       const { now, msgs } = diffAlerts(w.state ?? {}, r, s);

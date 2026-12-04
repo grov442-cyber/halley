@@ -4,7 +4,7 @@
 "use strict";
 const { Connection, Keypair, PublicKey, Transaction, ComputeBudgetProgram, LAMPORTS_PER_SOL } = require("@solana/web3.js");
 const { AnchorProvider, Wallet } = require("@anchor-lang/core");
-const { getAssociatedTokenAddressSync, createAssociatedTokenAccountIdempotentInstruction } = require("@solana/spl-token");
+const { getAssociatedTokenAddressSync, createAssociatedTokenAccountIdempotentInstruction, createTransferCheckedInstruction } = require("@solana/spl-token");
 const { PmAmmClient } = require("@pm-amm/sdk");
 const { capitalPhi, phi, i80f48ToNumber } = require("@pm-amm/sdk/math");
 
@@ -152,6 +152,26 @@ async function buildTrade(user, pda, action, amount, opts = {}) {
     message: message.toString("base64"), summary: { ...summary, sponsored: sponsor } };
 }
 
+/** Halley's treasury on devnet: the market creator wallet. pm-AMM pays the creator half of every swap fee here, and Pro payments land here. */
+function treasury() { const kp = keypair(); return kp ? kp.publicKey.toBase58() : null; }
+/** Unsigned mUSDC payment from the user to the treasury (the user signs; Halley may pay the network fee). */
+async function buildPayment(user, amount, opts = {}) {
+  const owner = pk(user), kp = keypair();
+  if (!kp) throw Object.assign(new Error("chain_not_configured"), { status: 503 });
+  const raw = Math.round(amount * 1e6);
+  if (!(raw > 0)) throw Object.assign(new Error("bad_amount"), { status: 400 });
+  if ((await tokenBalance(owner, USDC_MINT)) < amount) throw Object.assign(new Error("insufficient_funds"), { status: 409 });
+  const sponsor = Boolean(opts.sponsor && (await connection.getBalance(owner)) < 0.01 * LAMPORTS_PER_SOL);
+  const payer = sponsor ? kp.publicKey : owner;
+  const from = getAssociatedTokenAddressSync(USDC_MINT, owner), to = getAssociatedTokenAddressSync(USDC_MINT, kp.publicKey);
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
+  const tx = new Transaction({ feePayer: payer, blockhash, lastValidBlockHeight }).add(
+    createAssociatedTokenAccountIdempotentInstruction(payer, to, kp.publicKey, USDC_MINT),
+    createTransferCheckedInstruction(from, USDC_MINT, to, owner, raw, 6));
+  return { tx: tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64"),
+    message: tx.serializeMessage().toString("base64"), summary: { action: "pay", amount, sponsored: sponsor } };
+}
+
 /** Submit a transaction we built: either a fully signed one, or our message plus the user's signature. */
 async function submit({ tx, signature, signed, user }) {
   let t;
@@ -188,5 +208,5 @@ async function wallet(user, pdas = []) {
   return { address: user, sol: lamports / LAMPORTS_PER_SOL, usdc, positions };
 }
 
-module.exports = { PROGRAM_ID: PROGRAM_ID.toBase58(), USDC_MINT: USDC_MINT.toBase58(), builderStatus, topUpBuilder, faucet,
+module.exports = { PROGRAM_ID: PROGRAM_ID.toBase58(), USDC_MINT: USDC_MINT.toBase58(), builderStatus, topUpBuilder, faucet, treasury, buildPayment,
   createMarket, readMarkets, resolveMarket, buildTrade, submit, messageOf, wallet };

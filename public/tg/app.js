@@ -34,7 +34,7 @@ const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('
 const ERR = {
   bad_address: 'That is not a Solana or 0x address.', venue_unavailable: 'The venue did not answer. Try again in a minute.', watch_limit: 'You can watch up to 5 wallets.',
   watch_full: 'The watcher is full right now.', engine_unavailable: 'The Halley engine is not reachable. Try again in a minute.', bad_level: 'Liquidation is too far to price as a policy.',
-  unknown_asset: 'This coin is not covered yet.', pool_too_thin: 'Pool too thin to insure (under $100K).', market_limit: 'Limit of new policies for today reached.',
+  unknown_asset: 'This coin is not covered yet.', pool_too_thin: 'Pool too thin to insure (under $100K).', issuer_controls: 'Not insured: the issuer can mint more or freeze accounts.', market_limit: 'Limit of new policies for today reached.',
   maker_needs_sol: 'Halley is refilling its devnet wallet. Try again in a few minutes.', maker_needs_usdc: 'Halley is refilling its devnet wallet. Try again in a few minutes.',
   insufficient_funds: 'Not enough test funds. Get test mUSDC in Signals → Trading wallet.', faucet_wait: 'Test funds: one claim per hour.', market_closed: 'This market is closed.',
   expired: 'Took too long. Try again.', price_moved: 'The price moved. Try again.', telegram_only: 'Open Halley from Telegram to use signals.', bad_telegram_auth: 'Reopen the app from Telegram.',
@@ -89,7 +89,7 @@ const NAV = (() => {
   const TOP = 30, H = 62, R = 24;            // bar top inside the nav box, bar height, bar corner radius
   const BR = 24, GAP = 6, CY = TOP + 2;      // bubble radius, gap between bubble and bar, bubble centre sits on the bar edge
   let x = null, v = 0, target = 0, raf = 0, swap = 0;
-  const center = k => row.offsetLeft + row.clientWidth / 4 * (k + .5);   // the middle of the tab itself
+  const center = k => row.offsetLeft + row.clientWidth / row.children.length * (k + .5);   // the middle of the tab itself
   // the bar's top edge dips into a cradle under the bubble (a notch with a gap), with soft shoulders on both sides
   function shape(cx, stretch) {
     const w = nav.clientWidth, Rn = BR + GAP + stretch * .2, bot = TOP + H;
@@ -134,7 +134,7 @@ function show(id) {
   $$('.scr').forEach(s => s.classList.toggle('on', s.id === id));
   $$('#tabs button').forEach((b, k) => { b.classList.toggle('on', b.dataset.s === id); if (b.dataset.s === id) NAV.go(k, b); });
   scrollTo(0, 0); haptic();
-  if (id === 's-mk') loadMarkets(); if (id === 's-check' && !CK.res) runCheck(); if (id === 's-set') renderSettings();
+  if (id === 's-mk') loadMarkets(); if (id === 's-check' && !CK.res) runCheck(); if (id === 's-set') renderSettings(); if (id === 's-me') loadProfile();
 }
 $$('#tabs button').forEach(b => b.addEventListener('click', () => show(b.dataset.s)));
 // links to the website open outside Telegram's webview
@@ -220,11 +220,13 @@ function card(p, i) {
     : `<div class="plan bad">${ICON.warn}<span><b>Over ${pct(pl.maxRisk, 0)} a day.</b> ${[pl.addCollateralUsd ? `Add <b>${usd(pl.addCollateralUsd)}</b> margin` : null, pl.cutSizeToUsd != null ? `cut size to <b>${usd(pl.cutSizeToUsd)}</b>` : null, 'or insure it below'].filter(Boolean).join(', ')}.</span></div>`;
   const h = S.pick[i] ?? defTerm(p), pol = p.policies.find(x => x.hours === h);
   const ins = pol ? `<div class="ins"><div class="t">${ICON.shield}Insure the liquidation</div>
-      <p>Pays if ${esc(p.coin)} touches ${px(L.price)} in the next ${hrs(h)}. Covering your full ${usd(pol.payoutUsdc)} margin would cost about <b>${pol.costUsdc != null ? usd(pol.costUsdc) : '—'}</b>.</p>
+      <p>Pays if ${esc(p.coin)} touches ${px(pol.barrier ?? L.price)} in the next ${hrs(h)}. Covering your full ${usd(pol.payoutUsdc)} margin would cost about <b>${pol.costUsdc != null ? usd(pol.costUsdc) : '—'}</b>.</p>
       <div class="terms">${p.policies.map(x => `<button data-i="${i}" data-h="${x.hours}" class="${x.hours === h ? 'on' : ''}">${hrs(x.hours)}<small>${pctS(x.fair)}</small></button>`).join('')}</div>
       <div class="r"><input id="cov${i}" type="number" inputmode="decimal" min="1" max="50" value="20" aria-label="Cover in mUSDC"><span class="t3 small">mUSDC</span>
       <button class="btn acc insure" data-i="${i}" ${pol.fair == null || pol.fair < .01 ? 'disabled' : ''}>${pol.fair == null ? 'Too far to price' : pol.fair < .01 ? 'Under 1%' : 'Insure ' + hrs(h)}</button></div></div>` : '';
-  return `<div class="card">${head}<div class="hero-risk">${gauge(L.touch[k], 'liquidation in ' + hrs(hz))}${kv}</div><div class="minis">${minis}</div>${plan}${ins}</div>`;
+  const D = L.drift, M = p.market, day = D ? D.usdPerHour * 24 : 0;
+  const carry = (D && Math.abs(day) > 1e-6) || M ? `<div class="carry">${D && Math.abs(day) > 1e-6 ? `<div>${day > 0 ? `Fees take <b>${usd(day)}</b> a day from the margin: liquidation moves to <b>${px(D.levels[2])}</b> in 7 days. The odds count it.` : `Funding pays this side <b>${usd(-day)}</b> a day: liquidation moves away to ${px(D.levels[2])} in 7 days.`}</div>` : ''}${M ? `<div>${esc(p.coin)} perps on ${M.venues} venues: <b>${usd(M.openInterestUsd)}</b> open interest${M.fundingAvgPct != null ? `, ${M.longsPay ? 'longs pay' : 'shorts pay'} funding` : ''}. <span class="t3">CoinGecko</span></div>` : ''}</div>` : '';
+  return `<div class="card">${head}<div class="hero-risk">${gauge(L.touch[k], 'liquidation in ' + hrs(hz))}${kv}</div><div class="minis">${minis}</div>${carry}${plan}${ins}</div>`;
 }
 async function insurePosition(i, b) {
   const p = S.pos.positions[i], h = S.pick[i] ?? defTerm(p), pol = p.policies.find(x => x.hours === h);
@@ -232,7 +234,7 @@ async function insurePosition(i, b) {
   b.disabled = true; b.textContent = 'Opening policy…';
   try {
     await session();
-    const m = await post('/api/insure', { asset: p.asset, barrier: p.liquidation.price, hours: h, mark: p.mark, position: { venue: p.venue, side: p.side, leverage: p.leverage, entry: p.entry, sizeUsd: p.sizeUsd } });
+    const m = await post('/api/insure', { asset: p.asset, barrier: p.policies?.find(x => x.hours === h)?.barrier ?? p.liquidation.price, hours: h, mark: p.mark, position: { venue: p.venue, side: p.side, leverage: p.leverage, entry: p.entry, sizeUsd: p.sizeUsd } });
     await openMarket(m.pda, m, { buyYes: Math.max(1, Math.ceil(cover * Math.max(.01, pol.fair) / .98 * 1.05 * 100) / 100) });
   } catch (e) { haptic('err'); toast(errText(e)); }
   finally { b.disabled = false; b.textContent = 'Insure ' + hrs(h); }
@@ -268,13 +270,25 @@ async function runCheck() {
   } catch (e) { if (my === ckSeq) $('#ckOut').innerHTML = `<div class="pad">${esc(errText(e))}</div>`; }
   finally { if (my === ckSeq) $('#ckOut').classList.remove('skel'); }
 }
+/* CoinGecko around the trade: perps across venues, order-book depth, and for the long tail the pool and holders */
+const FLAG = { thin_pool: 'thin pool', concentrated_holders: 'top 10 wallets hold most of it', mint_authority: 'more can be minted', freeze_authority: 'accounts can be frozen', young_pool: 'pool under 30 days old' };
+function cgBox(r) {
+  const M = r.market, D = r.depth, T = r.tail, l = [];
+  if (M) l.push(`Perps on ${M.venues} venues hold <b>${usd(M.openInterestUsd)}</b>${M.fundingAvgPct != null ? `, ${M.longsPay ? 'longs pay' : 'shorts pay'} funding` : ''}.`);
+  if (D) l.push(`<b>${usd(D.downUsd)}</b> moves it 2% down on its ${D.markets} busiest markets.`);
+  if (T) {
+    l.push(`Pool <b>${usd(T.liquidityUsd)}</b>${T.sale10kPct != null ? `: a $10K sale moves it about ${(T.sale10kPct * 100).toFixed(1)}%` : ''}.${T.holders ? ` ${T.holders.toLocaleString('en')} holders${T.top10Pct != null ? `, top 10 hold ${T.top10Pct.toFixed(0)}%` : ''}.` : ''}`);
+    l.push(T.flags.length ? `Watch out: ${T.flags.map(f => FLAG[f] ?? f).join(', ')}.` : 'Nothing flagged.');
+  }
+  return l.length ? `<div class="carry">${l.map(x => `<div>${x}</div>`).join('')}<div class="t3">Data by CoinGecko</div></div>` : '';
+}
 function renderCheck() {
   const r = CK.res, L = r.liquidation, a = r.asset;
   const cost = Math.max(1, Math.ceil(20 * Math.max(.01, L.touch) / .98 * 1.05 * 100) / 100);
   $('#ckOut').innerHTML = `<div class="pc-h">${coinAv(a.symbol)}<b>${esc(a.symbol)}</b><span class="sp"></span><span class="t3 small">${px(a.price)} · ${a.engine ? 'Halley engine' : 'open model'}</span></div>
     <div class="hero-risk">${gauge(L.touch, 'liquidation in ' + r.days + 'd')}<div class="kv"><div><span>Liquidation</span><b class="num">${px(L.price)}</b></div><div><span>Distance</span><b class="num">${(L.distance * 100).toFixed(1)}%</b></div>
       <div><span>Safe leverage</span><b class="num">${L.maxLeverage == null ? 'none' : 'up to ' + L.maxLeverage + '×'}</b></div><div><span>Your leverage</span><b class="num">${r.leverage}×</b></div></div></div>
-    <div class="plan ${L.maxLeverage != null && r.leverage <= L.maxLeverage ? 'ok' : 'bad'}">${L.maxLeverage != null && r.leverage <= L.maxLeverage ? ICON.ok : ICON.warn}<span>${L.calibration?.coverage80 != null ? `Model honesty: 80% ranges held ${pct(L.calibration.coverage80)} of ${Math.round(L.calibration.n / 1000)}K checks on history.` : 'Open model on CoinGecko history.'} Held ${r.days} day${r.days > 1 ? 's' : ''}, to ${new Date(r.closesAt).toUTCString().slice(5, 16)}.</span></div>
+    <div class="plan ${L.maxLeverage != null && r.leverage <= L.maxLeverage ? 'ok' : 'bad'}">${L.maxLeverage != null && r.leverage <= L.maxLeverage ? ICON.ok : ICON.warn}<span>${L.calibration?.coverage80 != null ? `Model honesty: 80% ranges held ${pct(L.calibration.coverage80)} of ${Math.round(L.calibration.n / 1000)}K checks on history.` : 'Open model on CoinGecko history.'} Held ${r.days} day${r.days > 1 ? 's' : ''}, to ${new Date(r.closesAt).toUTCString().slice(5, 16)}.</span></div>${cgBox(r)}
     <div class="ins"><div class="t">${ICON.shield}Insure this position</div><p>Insure it: pays 1 mUSDC per unit if ${esc(a.symbol)} touches ${px(L.price)} before the date. About ${cost.toFixed(2)} mUSDC for 20 mUSDC of cover.</p>
       <button class="btn acc" id="ckIns" ${L.touch < .01 ? 'disabled' : ''}>${L.touch < .01 ? 'Under 1%: not worth insuring' : 'Insure for ' + cost.toFixed(2) + ' mUSDC'}</button></div>`;
   animateIn($('#ckOut')); $('#ckOut').classList.remove('rise');
@@ -470,7 +484,7 @@ async function embedTour() {
   document.documentElement.classList.add('embed');
   addEventListener('message', ev => { if (ev.origin === location.origin && ev.data?.halley === 'scheme') document.documentElement.dataset.scheme = ev.data.scheme; });
   try { const { wallets } = await api('/api/positions/examples'); if (wallets[0] && !EMB_W.length) await addWallet(wallets[0].address); } catch {}
-  const order = ['s-pos', 's-check', 's-mk', 's-set'].filter(id => $(`#tabs button[data-s="${id}"]`));
+  const order = ['s-pos', 's-check', 's-mk', 's-set', 's-me'].filter(id => $(`#tabs button[data-s="${id}"]`));
   let k = 0, stop = false;
   const halt = () => { stop = true; };
   addEventListener('pointerdown', halt, { once: true }); addEventListener('wheel', halt, { once: true }); addEventListener('keydown', halt, { once: true });
@@ -510,3 +524,40 @@ async function embedTour() {
   const run = () => document.querySelectorAll('select:not([data-ui])').forEach(enhance);
   new MutationObserver(run).observe(document.body, { childList: true, subtree: true }); run();
 })();
+
+/* ---------------- profile: the halley.live account this chat is linked to ---------------- */
+const mu = v => (v ?? 0).toLocaleString('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const sgn = v => `${v > .005 ? '+' : v < -.005 ? '−' : ''}${mu(Math.abs(v))}`;
+const hue = a => [...a].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+async function loadProfile() {
+  const box = $('#meBox');
+  let P = null;
+  if (IN_TG) { try { P = await api('/api/tg/profile'); } catch {} }
+  if (!P?.linked) {
+    box.innerHTML = `<div class="card me-link"><div class="me-ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></div>
+      <b>Link your Halley account</b><p class="t3">Your cover, results, plan and the perps of your own wallet show up here. On halley.live connect your wallet, open the account and press Connect Telegram.</p>
+      <a class="btn acc full" href="https://halley.live/#account" target="_blank" rel="noopener" id="meGo">Open my account on halley.live</a></div>`;
+    $('#meGo').addEventListener('click', ev => { if (TG?.openLink) { ev.preventDefault(); TG.openLink(ev.currentTarget.href); } });
+    return;
+  }
+  const pro = P.plan.id === 'pro', I = P.insured, U = P.underwrote, A = P.activity;
+  const since = new Date(P.since).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  const until = P.plan.until ? new Date(P.plan.until).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
+  const ps = P.perps?.positions ?? [];
+  box.innerHTML = `<div class="card me-head"><span class="me-ava" style="--h:${hue(P.address)}">${esc(P.address.slice(0, 2))}</span>
+      <div><b class="num">${esc(short(P.address))}</b><small>Since ${since} <span class="me-badge ${pro ? 'pro' : ''}">${pro ? 'Pro' : 'Free'}</span></small></div></div>
+    <div class="me-kpis">
+      <div class="card"><small>Net result</small><b class="num ${P.total.result > .005 ? 'up' : P.total.result < -.005 ? 'down' : ''}">${sgn(P.total.result)}</b><span>mUSDC${P.total.claimable > .005 ? ` · ${mu(P.total.claimable)} to claim` : ''}</span></div>
+      <div class="card"><small>Traded</small><b class="num">${mu(A.volume)}</b><span>${A.trades} trades · ${mu(A.feesPaid)} fees</span></div>
+      <div class="card"><small>Insured</small><b class="num">${I.n}</b><span>${I.n ? `paid ${mu(I.paid)} · back ${mu(I.back)}` : 'no cover bought yet'}</span></div>
+      <div class="card"><small>Underwrote</small><b class="num">${U.n}</b><span>${U.n ? `${sgn(U.result)} · ${U.won} of ${U.settled} kept` : 'no cover sold yet'}</span></div>
+    </div>
+    ${ps.length ? `<h3 class="me-h">Your perps <span class="t3">${P.perps.venue === 'hyperliquid' ? 'Hyperliquid' : 'Jupiter Perps'}</span></h3>
+    <div class="card list">${ps.map(p => { const L = p.liquidation; return `<div class="it"><span class="me-pos">${coinAv(p.coin)}<span>${esc(p.coin)} ${esc(p.side)}${p.leverage ? ` ${Number(p.leverage).toFixed(1)}×` : ''}<small>${L ? (L.note ? 'at or past liquidation' : `liquidation ${px(L.price)}, ${(L.distance * 100).toFixed(1)}% away`) : 'no liquidation price'}</small></span></span><b class="num">${L?.touch ? pctS(L.touch[1]) : '—'}<small>in 24h</small></b></div>`; }).join('')}</div>` : ''}
+    <h3 class="me-h">Plan</h3>
+    <div class="card list">
+      <div class="it"><span>${pro ? `Pro until ${until}` : 'Free'}<small>${P.plan.watching} of ${P.plan.wallets} wallets watched on the site · checks every ${pro ? 'minute' : '5 minutes'}</small></span><span class="me-badge ${pro ? 'pro' : ''}">${pro ? 'Pro' : 'Free'}</span></div>
+      <a class="it" href="https://halley.live/#account" target="_blank" rel="noopener" id="mePlan"><span>${pro ? 'Extend Pro' : `Go Pro · ${P.plan.price} mUSDC a month`}<small>25 wallets, checks every minute. Paid from your wallet on halley.live.</small></span><b>›</b></a>
+    </div>`;
+  $('#mePlan').addEventListener('click', ev => { if (TG?.openLink) { ev.preventDefault(); TG.openLink(ev.currentTarget.href); } });
+}

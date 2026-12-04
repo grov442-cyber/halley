@@ -19,7 +19,7 @@
     <svg viewBox="0 0 20 20" aria-hidden="true"><defs><linearGradient id="lg" x1="1" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#FF6A3D"/><stop offset="1" stop-color="#FF6A3D" stop-opacity="0"/></linearGradient></defs>
       <path d="M2 4 L14.2 12.6 L12.6 14.2 Z" fill="url(#lg)"/><circle cx="14.5" cy="14.5" r="3.5" fill="#FF6A3D"/></svg>
     Halley</a>
-  <nav><a href="#account" id="navAcc" class="hidden">Account</a><a href="#how">How it works</a><a href="#positions">Positions</a><a href="#telegram">Telegram</a><a href="#check">Check</a><a href="#live">Cover</a><a href="#court">Court</a><a href="#record">Track record</a></nav>
+  <nav><a href="#account" id="navAcc" class="hidden">Account</a><a href="#how">How it works</a><a href="#earn">Revenue</a><a href="#positions">Positions</a><a href="#telegram">Telegram</a><a href="#check">Check</a><a href="#live">Cover</a><a href="#court">Court</a><a href="#record">Track record</a></nav>
   <span class="sp"></span>
   <span class="net"><i></i>Solana devnet</span>
   <button class="theme-btn" id="theme" aria-label="Switch theme">
@@ -64,9 +64,11 @@
   <section id="account" class="acc hidden" aria-label="Your account">
     <div class="sh"><div><h2>Your account</h2><p class="num t3" id="acAddr"></p></div>
       <div class="ac-bal"><span class="num" id="acBal">—</span><button class="btn btn-2" id="acFunds">Get test mUSDC</button></div></div>
+    <div class="panel ac-prof" id="acProf"></div>
     <div class="ac-grid">
 <div class="ac-main">
       <div class="panel ac-setup hidden" id="acSetup"></div>
+      <div class="panel ac-perps hidden" id="acPerps"></div>
       <div class="panel ac-cover">
         <div class="ac-h"><h3>Your cover</h3><span class="t3 small num" id="acTot"></span></div>
         <div id="acCover"></div>
@@ -74,6 +76,7 @@
         <div class="panel ac-feedp"><div class="ac-h"><h3>Alert feed</h3><span class="t3 small">risk, positions, settlements</span></div><div class="ac-feed" id="acFeed"></div></div>
       </div>
       <div class="ac-side">
+        <div class="panel ac-plan" id="acPlan"></div>
         <div class="panel ac-watch">
           <div class="ac-h"><h3>Watched wallets</h3><span class="t3 small" id="acWn"></span></div>
           <div id="acWatch"></div>
@@ -100,6 +103,23 @@
       <div><dt>Chain</dt><dd>Contracts and payouts on Solana devnet. Test mUSDC from the wallet menu.</dd></div>
       <div><dt>No wallet?</dt><dd>Guest wallet makes one in your browser. Devnet only.</dd></div>
     </dl>
+  </section>
+
+  <section id="earn">
+    <div class="sh"><div><h2>How Halley earns</h2><p>Two sources, both settled on Solana. Halley opens every policy at the engine's price, so it earns on the volume, not on a spread against you.</p></div></div>
+    <div class="earn">
+      <div class="panel earn-c"><div class="n num">01 · Trading fees</div><h3>1% of every trade</h3>
+        <p>pm-AMM takes 2% of the USDC side of each trade and pays half to the market's creator. Halley creates every policy and market, so the program pays Halley 1% of the volume as it happens.</p>
+        <div class="earn-v"><b class="num" id="evCreator">—</b><span>earned from <span class="num" id="evVol">—</span> traded</span></div></div>
+      <div class="panel earn-c"><div class="n num">02 · Pro plan</div><h3><span class="num" id="evPrice">9</span> mUSDC a month</h3>
+        <p>Free watches five wallets and checks every 5 minutes. Pro watches 25 and checks every minute. You pay from your own wallet with one signature, straight to the treasury.</p>
+        <div class="earn-v"><b class="num" id="evPro">—</b><span>from <span class="num" id="evProN">—</span> active plans</span></div></div>
+      <div class="panel earn-c earn-t"><div class="n num">Treasury · live</div>
+        <dl><div><dt>Earned so far</dt><dd class="num" id="evTot">—</dd></div><div><dt>Last 7 days</dt><dd class="num" id="ev7">—</dd></div>
+          <div><dt>Policies and markets opened</dt><dd class="num" id="evMk">—</dd></div><div><dt>Traders</dt><dd class="num" id="evTr">—</dd></div></dl>
+        <a class="lnk" id="evTreas" target="_blank" rel="noopener" href="#">Treasury on Solscan</a></div>
+    </div>
+    <p class="earn-note t3">Solana devnet: every amount here is test mUSDC. The numbers come from Halley's records of trades and payments, and every one of them is a Solana transaction.</p>
   </section>
 
   <section id="positions" class="pos in-3">
@@ -162,7 +182,7 @@
       </div>
     </div>
     <div class="ck-more">
-      <div><h3>Crowd on the futures</h3><div class="facts" id="ckCrowd"><div><span>Engine coins only</span><span>—</span></div></div></div>
+      <div><h3 id="ckCrowdH">Market around it</h3><div class="facts" id="ckCrowd"><div><span>Loading</span><span>—</span></div></div><p class="t3 small ck-cg">Data by CoinGecko</p></div>
       <div><h3>Chart setups, and how they worked on our history</h3><div id="ckTa" class="ck-ta"><div class="t3">Engine coins only.</div></div></div>
     </div>
   </div>

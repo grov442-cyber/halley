@@ -10,6 +10,13 @@ async function jupiter(owner) {
   const r = await fetch(`https://perps-api.jup.ag/v1/positions?walletAddress=${owner}`, { signal: AbortSignal.timeout(8000) });
   if (!r.ok) throw new Error("jupiter_" + r.status);
   const j = await r.json();
+  // the hourly borrow rate each market charges now, per side (Jupiter's pool info)
+  const mints = [...new Set((j.dataList ?? []).map(p => p.marketMint))];
+  const rates = {};
+  await Promise.all(mints.map(async m => {
+    try { const x = await (await fetch(`https://perps-api.jup.ag/v1/pool-info?mint=${m}`, { signal: AbortSignal.timeout(6000) })).json();
+      rates[m] = { long: Number(x.longBorrowRatePercent) / 100, short: Number(x.shortBorrowRatePercent) / 100 }; } catch {}
+  }));
   return (j.dataList ?? []).map(p => {
     const entry = Number(p.entryPrice), size = Number(p.size), coll = Number(p.collateral);
     return {
@@ -18,6 +25,7 @@ async function jupiter(owner) {
       leverage: Number(p.leverage) || (coll > 0 ? size / coll : null), liquidationPrice: Number(p.liquidationPrice) || null,
       unrealizedPnl: Number(p.pnlAfterFeesUsd), fees: { closeUsd: Number(p.closeFeesUsd), borrowUsd: Number(p.borrowFeesUsd) },
       openedAt: p.createdTime ? new Date(p.createdTime * 1000).toISOString() : null, mark: Number(p.markPrice) || null,
+      borrowHourly: Number.isFinite(rates[p.marketMint]?.[p.side === "short" ? "short" : "long"]) ? rates[p.marketMint][p.side === "short" ? "short" : "long"] : null,
     };
   }).filter(p => p.sizeUsd > 0);
 }
@@ -28,7 +36,9 @@ async function hlInfo(body) {
   return r.json();
 }
 async function hyperliquid(addr) {
-  const [st, mids] = await Promise.all([hlInfo({ type: "clearinghouseState", user: addr }), hlInfo({ type: "allMids" })]);
+  const [st, mids, ctx] = await Promise.all([hlInfo({ type: "clearinghouseState", user: addr }), hlInfo({ type: "allMids" }), hlInfo({ type: "metaAndAssetCtxs" }).catch(() => null)]);
+  const funding = {};
+  if (ctx) (ctx[0]?.universe ?? []).forEach((u, i) => { const f = Number(ctx[1]?.[i]?.funding); if (Number.isFinite(f)) funding[u.name] = f; });
   return (st.assetPositions ?? []).map(({ position: p }) => {
     const qty = Number(p.szi), entry = Number(p.entryPx), mark = Number(mids[p.coin]) || null;
     return {
@@ -36,7 +46,7 @@ async function hyperliquid(addr) {
       sizeUsd: Number(p.positionValue), collateralUsd: Number(p.marginUsed), qty: Math.abs(qty),
       leverage: Number(p.leverage?.value) || null, marginType: p.leverage?.type ?? null,
       liquidationPrice: p.liquidationPx != null ? Number(p.liquidationPx) : null,
-      unrealizedPnl: Number(p.unrealizedPnl), mark,
+      unrealizedPnl: Number(p.unrealizedPnl), mark, fundingHourly: funding[p.coin] ?? null,
     };
   }).filter(p => p.qty > 0);
 }

@@ -41,6 +41,7 @@ export async function migrate() {
   )`);
   await q(`alter table markets add column if not exists kind text not null default 'close'`);
   await q(`alter table markets add column if not exists position jsonb`);
+  await q(`alter table markets add column if not exists settle_proof jsonb`);
   await q(`create index if not exists markets_open on markets (end_at) where settled_at is null`);
   await q(`create table if not exists trades (
     id serial primary key,
@@ -114,4 +115,15 @@ export async function migrate() {
     at timestamptz not null default now()
   )`);
   await q(`create index if not exists alerts_owner on alerts (owner, id desc)`);
+  // plan: Pro is paid in mUSDC to Halley's treasury on Solana; every payment is a transaction
+  await q(`alter table accounts add column if not exists plan_until timestamptz`);
+  await q(`create table if not exists payments (
+    id serial primary key,
+    wallet text not null,
+    kind text not null,
+    amount double precision not null,
+    tx text not null unique,
+    until timestamptz,
+    at timestamptz not null default now()
+  )`);
 }

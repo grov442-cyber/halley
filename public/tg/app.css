@@ -371,3 +371,31 @@ select.sel-native{position:absolute!important;width:1px!important;height:1px!imp
 /* the active tab's name sits in the bar, under the cradle */
 .tabs button small{position:absolute!important;left:0;right:0;bottom:7px;width:auto;height:auto;clip:auto;overflow:visible;text-align:center;font:500 11px/14px var(--face);color:var(--ink);opacity:0;transform:translateY(3px);transition:opacity .2s,transform .35s var(--spring)}
 .tabs button.on small{opacity:1;transform:none;transition-delay:.12s}
+
+/* ===== five tabs ===== */
+.tb-row{grid-template-columns:repeat(5,1fr)}
+/* ===== profile ===== */
+.me-head{display:flex;gap:14px;align-items:center;padding:16px}
+.me-ava{flex:none;width:48px;height:48px;border-radius:14px;display:grid;place-items:center;font:600 15px var(--mono);color:#fff;background:hsl(var(--h) 38% 40%);text-transform:uppercase}
+.me-head b{display:block;font-size:17px;font-weight:500}
+.me-head small{display:flex;align-items:center;gap:6px;margin-top:3px;font-size:13px;color:var(--ink3)}
+.me-badge{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:99px;font-size:11px;font-weight:500;background:var(--bg-3);color:var(--ink2);flex:none}
+.me-badge.pro{background:color-mix(in srgb,var(--acc) 16%,transparent);color:var(--acc)}
+.me-kpis{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:2px}
+.me-kpis .card{padding:14px;margin:0 0 0}
+.me-kpis small{display:block;font-size:12px;color:var(--ink3)}
+.me-kpis b{display:block;font-size:21px;line-height:28px;font-weight:500;margin:2px 0}
+.me-kpis b.up{color:var(--yes,#3BA776)}.me-kpis b.down{color:var(--no,#D9575E)}
+.me-kpis span{display:block;font-size:12px;line-height:16px;color:var(--ink2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.me-h{margin:20px 4px 8px;font-size:15px;font-weight:600;display:flex;gap:8px;align-items:baseline}
+.me-h .t3{font-size:13px;font-weight:400}
+.me-pos{display:flex;gap:10px;align-items:center}
+.me-pos small,.me-kpis+* small{display:block}
+.it b small{display:block;font-size:11px;color:var(--ink3);font-weight:400;text-align:right}
+.me-link{padding:22px 18px;text-align:center;display:grid;justify-items:center;gap:8px}
+.me-link p{margin:0 0 8px;font-size:14px;line-height:20px}
+.me-ic{width:52px;height:52px;border-radius:16px;display:grid;place-items:center;background:var(--bg-3);color:var(--ink2)}
+.me-ic svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+
+.carry{display:grid;gap:6px;margin:0 14px 12px;padding:10px 12px;border-radius:12px;background:var(--bg-3);font-size:13px;line-height:18px;color:var(--ink2)}
+.carry b{color:var(--ink);font-weight:500}

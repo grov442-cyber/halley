@@ -755,3 +755,50 @@ select.sel-native{position:absolute!important;width:1px!important;height:1px!imp
 /* quiet hours row: selects and the switch stay inside the panel */
 .ac-set .row>span:last-child{flex-wrap:nowrap;max-width:100%}
 .ac-set .row .sw{margin-left:4px}
+
+/* ===== profile ===== */
+.ac-prof{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.2fr);margin-bottom:12px}
+.ac-id{display:flex;gap:14px;align-items:center;padding:20px;min-width:0}
+.ac-id>div{min-width:0}
+.ac-ava{flex:none;width:48px;height:48px;border-radius:14px;display:grid;place-items:center;font:600 15px var(--mono);color:#fff;background:hsl(var(--h) 38% 40%);text-transform:uppercase}
+.ac-id b{display:block;font-size:16px;font-weight:500;color:var(--ink)}
+.ac-id small{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:4px;font-size:12px;color:var(--ink-3)}
+.ac-badge{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:99px;font-size:11px;font-weight:500;background:var(--bg-4);color:var(--ink-2);white-space:nowrap}
+.ac-badge.pro{background:var(--acc-soft);color:var(--acc-text)}
+.ac-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.ac-kpis>div{padding:18px 20px;border-left:1px solid var(--line);min-width:0}
+.ac-kpis .k{font-size:12px;color:var(--ink-3)}
+.ac-kpis .v{font-size:22px;line-height:30px;font-weight:500;margin:2px 0;color:var(--ink)}
+.ac-kpis small{display:block;font-size:12px;line-height:16px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ac-perps table{width:100%}
+.ac-perps td b{font-weight:500}
+.pl-f{list-style:none;margin:0;padding:2px 20px 6px}
+.pl-f li{display:grid;grid-template-columns:16px 1fr auto;gap:10px;align-items:center;padding:7px 0;font-size:13px;color:var(--ink)}
+.pl-f svg{width:16px;height:16px;fill:none;stroke:var(--acc-text);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.pl-f small{font-size:12px;color:var(--ink-3)}
+.pl-cta{display:grid;gap:8px;padding:8px 20px 18px}
+.pl-cta .btn{width:100%;height:42px;justify-content:center}
+.pl-cta small{font-size:12px}
+/* ===== how Halley earns ===== */
+.earn{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.earn-c{padding:22px;display:flex;flex-direction:column;gap:8px}
+.earn-c .n{font-size:12px;color:var(--ink-3)}
+.earn-c h3{margin:0;font-size:20px;font-weight:500;letter-spacing:-.01em}
+.earn-c p{margin:0;font-size:14px;line-height:22px;color:var(--ink-2)}
+.earn-v{margin-top:auto;padding-top:14px;border-top:1px solid var(--line);display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.earn-v b{font-size:26px;font-weight:500;color:var(--ink)}
+.earn-v span{font-size:13px;color:var(--ink-3)}
+.earn-t dl{display:grid;grid-template-columns:1fr 1fr;gap:14px 16px;margin:6px 0 4px}
+.earn-t dt{font-size:12px;color:var(--ink-3)}
+.earn-t dd{margin:2px 0 0;font-size:18px;color:var(--ink)}
+.earn-t .lnk{margin-top:auto;font-size:13px;color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+.earn-note{margin:14px 4px 0;font-size:13px}
+@media (max-width:980px){.earn{grid-template-columns:1fr}.ac-prof{grid-template-columns:1fr}.ac-kpis{border-top:1px solid var(--line)}.ac-kpis>div:first-child{border-left:0}}
+@media (max-width:720px){.ac-kpis{grid-template-columns:1fr 1fr}.ac-kpis>div{border-left:0;border-top:1px solid var(--line)}.ac-kpis>div:nth-child(even){border-left:1px solid var(--line)}.ac-kpis>div:nth-child(-n+2){border-top:0}}
+.earn-v{display:grid;gap:2px}
+
+.pc-carry{display:grid;gap:8px;margin:0 20px 14px;padding:12px 14px;border-radius:10px;background:var(--bg-3);font-size:13px;line-height:20px;color:var(--ink-2)}
+.pc-carry>div{display:grid;grid-template-columns:64px 1fr;gap:10px}
+.pc-carry .k{font-size:12px;color:var(--ink-3)}
+.pc-carry b{color:var(--ink);font-weight:500}
+.ck-cg{margin:8px 0 0}
