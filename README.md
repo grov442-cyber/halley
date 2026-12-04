@@ -36,6 +36,9 @@ Halley never says where price goes. It prices the one thing that ends a leverage
 - **Earn funding.** Price and open a hedged funding carry, watch each carry's funding, fees, net and liquidation odds.
 - **Pacifica account.** Balance, open orders (cancel), the guard key (turn on, guard every position, revoke), and a
   court on the wallet's real Pacifica trades.
+- **Hyperliquid.** Link an EVM wallet with one signature, then open (market or limit, size by risk, take-profit and
+  stop) at a capped leverage, make a position safe or close it, cancel orders, guard every position, and a court on the
+  account's Hyperliquid fills. Testnet.
 - **Cover.** Live policies and markets: Halley's price at open, the crowd's price now, buy or sell, claim after the close.
 - **Account** (after connecting a wallet). Your cover with what you paid, what it is worth now and the result;
   balance and test funds; up to five watched wallets; alert settings (horizon, thresholds, frequency, quiet hours);
@@ -155,7 +158,7 @@ use the moved level, and a policy covers the level the fees will have reached by
 
 Positions are read from public venue APIs: Jupiter Perps (`perps-api.jup.ag`, positions and the weekly top traders
 used as live examples), Pacifica testnet (`test-api.pacifica.fi`, positions, marks, funding, account) and Hyperliquid
-(`api.hyperliquid.xyz/info`, clearinghouse state and mids). A Solana wallet is read on Jupiter and Pacifica at once.
+(`api.hyperliquid.xyz/info`, clearinghouse state and mids; trading on `api.hyperliquid-testnet.xyz`). A Solana wallet is read on Jupiter and Pacifica at once.
 
 ## Act on Pacifica (testnet)
 
@@ -206,9 +209,33 @@ while the hedge stays open, and the "neutral" position is suddenly naked. Fees i
   outside): alert at once, and sell the spot hedge with the guard key. With the guard key it acts and tells the user;
   without it, the alert says what to do.
 - **Builder code.** Orders carry Halley's Pacifica builder code once it is registered (`PACIFICA_BUILDER_CODE`).
-- **Court on real trades.** The wallet's Pacifica fills are paired into round trips; the engine splits each trade held
+- **Court on real trades.** The wallet's Pacifica (or Hyperliquid) fills are paired into round trips; the engine splits each trade held
   over a day into what the market did over the same days (BTC, CoinGecko daily closes) and what was the trader's own
   choice, and calls skill only when the 95% interval of that part stays above zero.
+
+## Act on Hyperliquid (testnet)
+
+The same limits as on Pacifica, on `api.hyperliquid-testnet.xyz`: a position opens only at or under the leverage that
+keeps the engine's chance of liquidation over the holding time under 5%; size can come from the dollars at the stop;
+take-profit and stop ride along as trigger orders; a limit entry shows the chance it fills; "Make safe" adds the margin
+or cuts the size the plan names; the guard does the same by itself every two minutes when it is on.
+
+- **One EVM signature, then a key that cannot withdraw.** Hyperliquid signs orders, leverage and margin changes under
+  chain id 1337 (EIP-712 "Agent" over the keccak of the msgpack'd action). Browser wallets refuse to sign for a chain
+  they are not on, so Hyperliquid's own app signs these with an agent key, and so does Halley. The user's wallet signs
+  one `HyperliquidTransaction:ApproveAgent` message (EIP-712, under the wallet's current chain id); Halley recovers the
+  signer, refuses it unless it is the wallet that asked (`bad_signature`), and relays it. Hyperliquid lets an agent
+  trade but never withdraw or transfer.
+- **The key.** Halley makes a fresh secp256k1 key, seals it with AES-256-GCM under `AGENT_ENC_KEY`, and signs with it
+  only orders, cancels, leverage and isolated margin (anything else is refused in code). Each action is priced and shown
+  first and sent only when the user confirms, or by the guard. Revoking replaces the key at Hyperliquid with one nobody
+  keeps, and the sealed key is wiped.
+- **Signing checked against the venue.** msgpack, the action hash and both EIP-712 messages are implemented here
+  (`hyperliquid.cjs`, `@noble/curves` and `@noble/hashes`); Hyperliquid testnet recovers the same addresses from them
+  for approve, order with take-profit and stop, limit, margin and cancel.
+- **Test funds.** Hyperliquid's testnet faucet gives test USDC only to an address that has deposited on Hyperliquid
+  mainnet. Until an account has test USDC, Hyperliquid refuses the key (`Must deposit before performing actions`) and
+  Halley says so.
 
 ## The risk engine (closed)
 
@@ -249,7 +276,7 @@ The script lives in the private app repository with the rest of the server code.
 
 Everything in this repository and on the live site: the web app and API, Postgres schema, CoinGecko integration,
 guest wallet and SIWS sign-in, pm-AMM policies, trading, sponsored fees, settlement on period highs and lows, claim,
-Blinks, positions from Jupiter Perps, Pacifica and Hyperliquid, opening and managing Pacifica positions from Halley (market and
+Blinks, positions from Jupiter Perps, Pacifica and Hyperliquid, opening and managing Pacifica and Hyperliquid positions from Halley (market and
 limit entries, size by risk, take-profit and stop, insured trades), the funding carry with its guard, the guard key
 and actions from Telegram alerts, the court on real trades, the trade check, insurance from a live position, selling
 cover, the account with alerts, the Telegram bot and mini app, the court, and the two public tests of accuracy. Not

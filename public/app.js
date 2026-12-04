@@ -55,7 +55,7 @@ const S = { token: null, dir: 'above', strike: null, days: 7, odds: null, board:
 /* halley.live is the shell; /app is the product. Same script, two modes. */
 const APP = /^\/(app|m)(\/|$)/.test(location.pathname);
 document.body.classList.toggle('app', APP);
-const VIEWS = { home: 'Overview', mine: 'My cover', wallets: 'Wallets and signals', plan: 'Plan', positions: 'Positions', check: 'Check and open', funding: 'Earn funding', trade: 'Pacifica account', cover: 'Cover market' };
+const VIEWS = { home: 'Overview', mine: 'My cover', wallets: 'Wallets and signals', plan: 'Plan', positions: 'Positions', check: 'Check and open', funding: 'Earn funding', trade: 'Pacifica account', hyperliquid: 'Hyperliquid', cover: 'Cover market' };
 const ALIAS = { carry: 'funding', pacifica: 'trade', account: 'home', live: 'cover', sell: 'cover', levels: 'cover', inst: 'cover', court: 'mine' };
 const ACC_VIEWS = ['home', 'mine', 'wallets', 'plan'];
 function curView() { const h = location.hash.slice(1), v = ALIAS[h] ?? h; return VIEWS[v] ? v : (S.me ? 'home' : 'positions'); }
@@ -379,7 +379,7 @@ function setMe(address) {
   $('#wallet').classList.toggle('num', Boolean(address));
   $('#acctAddr').textContent = address || '';
   $('#posMine')?.classList.toggle('hidden', !address);
-  if (APP && address) pacLoad().then(() => { if (CK.res) openLine(); const v = curView(); if (v === 'funding') { fuRender(); fuList(); } if (v === 'trade') trLoad(); }); else PAC = null;
+  if (APP && address) pacLoad().then(() => { if (CK.res) openLine(); const v = curView(); if (v === 'funding') { fuRender(); fuList(); } if (v === 'trade') trLoad(); if (v === 'hyperliquid') hlLoad(); }); else PAC = null;
   updateOpenBtn(); if (APP && address) refreshBal(); if (APP) { loadLive(); loadCourt(); loadAccount(); } route(false);
 }
 $('#wallet').addEventListener('click', ev => { ev.stopPropagation(); if (!APP) return goView(S.me ? 'home' : 'home'); if (!S.me) return openModal(); $('#acctMenu').classList.toggle('hidden'); });
@@ -1529,8 +1529,134 @@ async function trLoad() {
       <p class="t3 tr-p">Your Pacifica fills, paired into round trips. The engine splits each trade into what the market (${esc(c.benchmark)}) did over the same days and what was your own choice. Skill is called only when the 95% interval of your own part stays above zero.</p>`;
   } catch { $('#trCourt').innerHTML = '<div class="ac-h"><h3>Court on your trades</h3></div><div class="t3 tr-p">Not available right now.</div>'; }
 }
-addEventListener('hashchange', () => { const v = curView(); if (v === 'funding') { fuQuote(); fuList(); } if (v === 'trade') trLoad(); });
-if (APP) setTimeout(() => { const v = curView(); if (v === 'funding') { fuQuote(); fuList(); } if (v === 'trade') trLoad(); }, 300);
+addEventListener('hashchange', () => { const v = curView(); if (v === 'funding') { fuQuote(); fuList(); } if (v === 'trade') trLoad(); if (v === 'hyperliquid') hlLoad(); });
+if (APP) setTimeout(() => { const v = curView(); if (v === 'funding') { fuQuote(); fuList(); } if (v === 'trade') trLoad(); if (v === 'hyperliquid') hlLoad(); }, 300);
+/* ================= Hyperliquid testnet: the EVM wallet authorises a Halley key, then open, guard and close from here ================= */
+const HL = { st: null, prep: null, side: 'long', days: 1 };
+const HLERR = { hl_no_key: 'Connect your EVM wallet and turn on the key first.', hyperliquid_unfunded: 'Your Hyperliquid testnet account has no USDC yet. Get test USDC first (see the key panel).',
+  hyperliquid_low_balance: 'Not enough test USDC on Hyperliquid.', not_listed: 'Hyperliquid does not list this coin.', position_open: 'You already hold this coin. Manage it below.',
+  no_safe_leverage: 'No leverage keeps this under 5% for the term.', bad_price: 'The limit price must be on the far side of the price, within 50%.', stop_needed: 'Sizing by risk needs a stop.',
+  too_small: 'Under Hyperliquid\'s $10 minimum.', bad_margin: 'Margin between $10 and $1,000.', already_safe: 'Already under the limit.', cross_margin: 'Margin can be added to an isolated position only.',
+  no_plan: 'Nothing to cut.', bad_level: 'Set a take-profit or a stop on the right side of the price.', other_wallet: 'This key belongs to another EVM wallet. Switch to it to revoke.',
+  agent_exists: 'The key is already on for this wallet.', bad_signature: 'The signature does not match this wallet.', bad_chain: 'Your wallet did not say which chain it is on.',
+  automation_off: 'Automation is not switched on for this server yet.', no_evm: 'No EVM wallet found in this browser. Install MetaMask, Rabby or Phantom.' };
+const hlErr = e => e.code === 'above_safe_leverage' ? `Above the safe leverage. Up to ${e.data?.safe}× keeps it under 5%.` : e.code === 'venue_rejected' && e.data?.detail ? `Hyperliquid refused it: ${e.data.detail}` : HLERR[e.code] || mErr(e);
+const evmOf = () => window.ethereum ?? window.phantom?.ethereum ?? null;
+async function evmConnect() {
+  const eth = evmOf(); if (!eth) throw Object.assign(new Error('no_evm'), { code: 'no_evm' });
+  const [addr] = await eth.request({ method: 'eth_requestAccounts' });
+  const chainId = parseInt(await eth.request({ method: 'eth_chainId' }), 16);
+  return { eth, addr: addr.toLowerCase(), chainId };
+}
+async function hlKey(action, note) {
+  const { eth, addr, chainId } = await evmConnect();
+  note('Building the message…');
+  const p = await api('/api/hl/key/prepare', { method: 'POST', body: JSON.stringify({ evm: addr, chainId, action }) });
+  note('Sign it in your EVM wallet…');
+  const signature = await eth.request({ method: 'eth_signTypedData_v4', params: [addr, JSON.stringify(p.typed)] });
+  note('Sending to Hyperliquid…');
+  return api('/api/hl/key/submit', { method: 'POST', body: JSON.stringify({ ref: p.ref, signature }) });
+}
+async function hlLoad() {
+  if (!APP || curView() !== 'hyperliquid') return;
+  if (!S.me) { $('#hlKey').innerHTML = '<div class="t3 tr-p">Connect your Solana wallet first: it is your Halley account. Then link an EVM wallet for Hyperliquid here.</div>'; ['#hlOpen', '#hlPos', '#hlCourt'].forEach(k => { $(k).innerHTML = ''; $(k).classList.add('hidden'); }); return; }
+  ['#hlOpen', '#hlPos', '#hlCourt'].forEach(k => $(k).classList.remove('hidden'));
+  try { HL.st = await apiRaw('/api/hl', {}); } catch (e) { $('#hlKey').innerHTML = `<div class="t3 tr-p">${esc(hlErr(e))}</div>`; return; }
+  const st = HL.st, ag = st.agent;
+  $('#hlKey').innerHTML = `<div class="ac-h"><h3>Halley key</h3><span class="tag">testnet</span></div>
+    ${ag ? `<div class="facts"><div><span>EVM wallet</span><span class="num">${esc(short(st.account))}</span></div><div><span>Equity</span><span class="num">$${st.equity.toFixed(2)}</span></div>
+      <div><span>Available</span><span class="num">$${st.available.toFixed(2)}</span></div><div><span>Key</span><span class="num">${esc(short(ag.address))}</span></div></div>
+      <p class="t3 tr-p">Hyperliquid lets this key place orders, set leverage and add margin for your account. It cannot withdraw or transfer. ${st.funded ? '' : 'Your account has no test USDC yet: Hyperliquid gives 1,000 test USDC at app.hyperliquid-testnet.xyz/drip to an address that has deposited on Hyperliquid mainnet.'}</p>
+      <div class="tr-act"><label class="sw-l"><input type="checkbox" class="sw" id="hlGuardOn" ${ag.guard ? 'checked' : ''}><span>Guard every position</span></label><button class="btn" id="hlRevoke">Revoke the key</button><small class="t3" id="hlKNote"></small></div>`
+    : `<p class="t3 tr-p">${!st.automation ? 'Automation is not switched on for this server yet.' : 'Hyperliquid signs orders under its own chain id, which browser wallets will not sign while on another chain. So, as in Hyperliquid\'s own app, your EVM wallet signs one message that authorises a key to trade for your account. Halley makes the key, seals it on the server, and uses it only for what you confirm here and for the guard. It can never withdraw. Revoke it with one signature.'}</p>
+      ${st.automation ? '<div class="tr-act"><button class="btn btn-acc" id="hlBind">Connect EVM wallet and turn on the key</button><small class="t3" id="hlKNote"></small></div>' : ''}`}`;
+  const kn = t => { const n = $('#hlKNote'); if (n) n.textContent = t; };
+  $('#hlBind')?.addEventListener('click', async ev => { ev.target.disabled = true; try { await hlKey('bind', kn); toast('The key is on'); } catch (e) { toast(hlErr(e)); kn(''); } hlLoad(); });
+  $('#hlRevoke')?.addEventListener('click', async ev => { ev.target.disabled = true; try { await hlKey('revoke', kn); toast('Key revoked'); } catch (e) { toast(hlErr(e)); kn(''); } hlLoad(); });
+  $('#hlGuardOn')?.addEventListener('change', async ev => { try { await api('/api/hl/guard', { method: 'POST', body: JSON.stringify({ on: ev.target.checked }) }); toast(ev.target.checked ? 'The guard watches every position' : 'The guard is off'); } catch (e) { toast(hlErr(e)); } });
+  hlForm(); hlPositions(); hlCourt();
+}
+function hlForm() {
+  const ag = HL.st?.agent;
+  $('#hlOpen').innerHTML = `<div class="ac-h"><h3>Open a position</h3></div>
+    <form class="fu-form" id="hlF" autocomplete="off" style="border:0">
+      <div class="ck-row"><span class="ck-l">Coin</span><input id="hlSym" class="hl-in" value="${esc(HL.sym ?? 'ETH')}" maxlength="10"></div>
+      <div class="ck-row"><span class="ck-l">Side</span><div class="seg" id="hlSide" role="group"><span class="pill"></span><button type="button" data-d="long" aria-pressed="${HL.side === 'long'}">Long</button><button type="button" data-d="short" aria-pressed="${HL.side === 'short'}">Short</button></div></div>
+      <div class="ck-row"><span class="ck-l">Hold for</span><div class="seg" id="hlDays" role="group"><span class="pill"></span>${[0, 1, 3, 7].map(d => `<button type="button" data-d="${d}" aria-pressed="${HL.days === d}">${d ? d + 'd' : '10m'}</button>`).join('')}</div></div>
+      <div class="hl-grid">
+        <label class="hl-f"><span>Leverage</span><input id="hlLev" class="hl-in" type="number" min="1" max="50" value="3"></label>
+        <label class="hl-f"><span>Margin, $</span><input id="hlMargin" class="hl-in" type="number" min="10" max="1000" value="20"></label>
+        <label class="hl-f"><span>Limit price</span><input id="hlPx" class="hl-in" type="number" step="any" placeholder="market"></label>
+        <label class="hl-f"><span>Risk at the stop, $</span><input id="hlRisk" class="hl-in" type="number" step="any" placeholder="optional"></label>
+        <label class="hl-f"><span>Take-profit</span><input id="hlTp" class="hl-in" type="number" step="any" placeholder="optional"></label>
+        <label class="hl-f"><span>Stop</span><input id="hlSl" class="hl-in" type="number" step="any" placeholder="optional"></label>
+      </div>
+      <div class="tr-act" style="padding-left:0"><button type="button" class="btn btn-acc" id="hlCheck" ${ag ? '' : 'disabled'}>Check it</button><small class="t3" id="hlONote">${ag ? 'Halley prices it first. Nothing is sent until you confirm.' : 'Turn on the key first.'}</small></div>
+      <div id="hlPrep"></div>
+    </form>`;
+  segs('#hlSide', v => HL.side = v); segs('#hlDays', v => HL.days = +v);
+  $('#hlCheck')?.addEventListener('click', hlCheck);
+}
+function segs(sel, fn) {
+  const g = $(sel); if (!g) return;
+  g.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { g.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); fn(b.dataset.d); }));
+}
+async function hlCheck() {
+  const v = k => +$(k).value || null, px = v('#hlPx'); HL.sym = $('#hlSym').value.trim().toUpperCase();
+  const body = { action: px ? 'limit' : 'open', symbol: HL.sym, side: HL.side, days: HL.days, leverage: v('#hlLev'), margin: v('#hlMargin'), price: px, tp: v('#hlTp'), stop: v('#hlSl'), riskUsd: v('#hlRisk') };
+  const out = $('#hlPrep'); out.innerHTML = '<div class="t3">Pricing…</div>';
+  try { HL.prep = await api('/api/hl/prepare', { method: 'POST', body: JSON.stringify(body) }); }
+  catch (e) { out.innerHTML = `<div class="t3 hl-err">${esc(hlErr(e))}</div>`; return; }
+  const m = HL.prep.summary;
+  out.innerHTML = `<div class="facts"><div><span>Size</span><span class="num">${m.amount} ${esc(m.symbol)} · $${m.notionalUsd.toFixed(0)}${m.sizedByRisk ? ' (sized by risk)' : ''}</span></div>
+    <div><span>Leverage</span><span class="num">${m.leverage}× (safe up to ${m.safe}×)</span></div>
+    <div><span>Chance of liquidation, ${m.days ? m.days + ' days' : '10 minutes'}</span><span class="num">${pctS(m.touch)}</span></div>
+    ${m.liquidationPrice ? `<div><span>Liquidation near</span><span class="num">${fmtPx(m.liquidationPrice)}</span></div>` : ''}
+    ${m.action === 'limit' ? `<div><span>Chance the limit fills</span><span class="num">${pctS(m.fillChance)}</span></div>` : ''}
+    ${m.stopChance != null ? `<div><span>Chance the stop is hit</span><span class="num">${pctS(m.stopChance)}</span></div>` : ''}
+    ${m.tpChance != null ? `<div><span>Chance the target is hit</span><span class="num">${pctS(m.tpChance)}</span></div>` : ''}</div>
+    <ol class="t3 hl-steps">${HL.prep.steps.map(s => `<li>${esc(s.label)}</li>`).join('')}</ol>
+    <div class="tr-act" style="padding-left:0"><button type="button" class="btn btn-acc" id="hlGo">Confirm and send</button></div>`;
+  $('#hlGo').onclick = async ev => { ev.target.disabled = true;
+    try { const r = await api('/api/hl/submit', { method: 'POST', body: JSON.stringify({ ref: HL.prep.ref }) }); toast(r.filled ? `Filled at ${r.filled.avgPx}` : r.orderId ? 'Order placed' : 'Done'); }
+    catch (e) { toast(hlErr(e)); } hlLoad(); };
+}
+async function hlAct(body, label) {
+  const p = await api('/api/hl/prepare', { method: 'POST', body: JSON.stringify(body) }), box = $('#hlAsk');
+  box.innerHTML = `<b>${esc(label)}</b><ol class="t3 hl-steps">${p.steps.map(s => `<li>${esc(s.label)}</li>`).join('')}</ol><div class="tr-act" style="padding-left:0"><button class="btn btn-acc" id="hlYes">Confirm and send</button><button class="btn btn-2" id="hlNo">Cancel</button></div>`;
+  const yes = await new Promise(ok => { $('#hlYes').onclick = () => ok(true); $('#hlNo').onclick = () => ok(false); });
+  box.innerHTML = yes ? '<span class="t3">Sending…</span>' : '';
+  if (yes) await api('/api/hl/submit', { method: 'POST', body: JSON.stringify({ ref: p.ref }) });
+  return yes;
+}
+function hlPositions() {
+  const st = HL.st, ps = st?.positions ?? [], os = st?.orders ?? [];
+  $('#hlPos').innerHTML = `<div class="ac-h"><h3>Positions and orders</h3><span class="t3 small">${ps.length} open</span></div>` + (ps.length ? ps.map(p => {
+    const t = p.liquidation?.touch, bad = p.plan && !p.plan.safe && (p.plan.addCollateralUsd > 0);
+    return `<div class="tr-o num"><span>${esc(p.coin)} ${p.side} ${p.leverage ? p.leverage.toFixed(1) + '×' : ''} · $${p.sizeUsd.toFixed(0)} · PnL ${p.unrealizedPnl >= 0 ? '+' : '−'}$${Math.abs(p.unrealizedPnl).toFixed(2)}</span>
+      <span>liq ${fmtPx(p.liquidationPrice)} · 24h ${t ? pctS(t[1]) : '—'}</span>
+      <span>${bad ? `<button class="btn" data-hl="${p.marginType === 'isolated' ? 'margin' : 'reduce'}" data-s="${esc(p.coin)}">Make safe</button>` : ''}<button class="btn" data-hl="close" data-s="${esc(p.coin)}">Close</button></span></div>`;
+  }).join('') : '<div class="t3 tr-p">No open positions on Hyperliquid testnet.</div>')
+    + '<div class="tr-p" id="hlAsk"></div>' + (os.length ? os.map(o => `<div class="tr-o num"><span>${esc(o.symbol)} ${o.side} ${esc(o.type)}</span><span>${o.amount} @ ${fmtPx(o.price)}</span>${o.type === 'limit' && !o.reduceOnly ? `<button class="btn" data-hlc="${o.id}" data-s="${esc(o.symbol)}">Cancel</button>` : '<span class="t3 small">attached</span>'}</div>`).join('') : '');
+  $('#hlPos').querySelectorAll('[data-hl]').forEach(b => b.onclick = async () => { b.disabled = true;
+    try { if (await hlAct({ action: b.dataset.hl, symbol: b.dataset.s }, b.dataset.hl === 'close' ? `Close ${b.dataset.s}?` : `Bring ${b.dataset.s} under the limit?`)) toast('Done'); } catch (e) { toast(hlErr(e)); } hlLoad(); });
+  $('#hlPos').querySelectorAll('[data-hlc]').forEach(b => b.onclick = async () => { b.disabled = true;
+    try { if (await hlAct({ action: 'cancel', symbol: b.dataset.s, orderId: +b.dataset.hlc }, 'Cancel this order?')) toast('Order cancelled'); } catch (e) { toast(hlErr(e)); } hlLoad(); });
+}
+async function hlCourt() {
+  const st = HL.st;
+  if (!st?.account) { $('#hlCourt').innerHTML = '<div class="ac-h"><h3>Court on your trades</h3></div><div class="t3 tr-p">Appears once an EVM wallet is linked.</div>'; return; }
+  $('#hlCourt').innerHTML = '<div class="ac-h"><h3>Court on your trades</h3></div><div class="t3 tr-p">Reading your Hyperliquid fills…</div>';
+  try {
+    const c = await api('/api/court/trades?wallet=' + encodeURIComponent(st.account)), v = c.verdict;
+    const VV = { SKILL: 'Skill', LUCK: 'Luck', MARKET: 'The market did it', TOO_FEW: 'Too few to judge', ENGINE_OFF: 'Engine off' };
+    $('#hlCourt').innerHTML = `<div class="ac-h"><h3>Court on your trades</h3><span class="t3 small">${c.trips} round trips · ${c.judged} held over a day</span></div>
+      <div class="facts"><div><span>Verdict</span><b>${v ? esc(VV[v.verdict] ?? v.verdict) : c.trips ? 'Needs trades held over a day' : 'No trades yet'}</b></div>
+      <div><span>Result of the trades</span><span class="num">${c.pnl >= 0 ? '+' : '−'}$${Math.abs(c.pnl).toFixed(2)} · fees −$${c.fees.toFixed(2)}</span></div></div>
+      <p class="t3 tr-p">Your Hyperliquid testnet fills, paired into round trips and judged by the engine against what the market (${esc(c.benchmark)}) did over the same days.</p>`;
+  } catch { $('#hlCourt').innerHTML = '<div class="ac-h"><h3>Court on your trades</h3></div><div class="t3 tr-p">Not available right now.</div>'; }
+}
+
 /* overview: the trading side of the account in one panel (Pacifica balance, carries, guard) */
 async function acTrade() {
   const el = $('#acTrade'); if (!el || !S.me) return;

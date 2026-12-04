@@ -45,6 +45,7 @@
     <a href="#check" data-v="check"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg>Check and open</a>
     <a href="#funding" data-v="funding"><svg viewBox="0 0 24 24"><path d="M4 12h16M4 12l4-4M4 12l4 4M20 12l-4-4M20 12l-4 4"/></svg>Earn funding</a>
     <a href="#trade" data-v="trade"><svg viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg>Pacifica account</a>
+    <a href="#hyperliquid" data-v="hyperliquid"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Hyperliquid</a>
     <a href="#cover" data-v="cover"><svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Cover market</a>
     <div class="an-foot"><a href="/#record">Track record</a><a href="https://t.me/HalleyLive_bot?startapp" target="_blank" rel="noopener">Telegram app</a><a href="/">halley.live</a></div>
   </aside>
@@ -114,14 +115,14 @@
     <div class="sh"><div><h2>How it works</h2><p>Halley prices one thing: the chance a price level gets touched before a date. Your liquidation, your stop, your limit entry. Everything else is built on that number.</p></div></div>
     <div class="panel how how-4">
       <div><div class="n num">01 · Check</div><h3>See how close you are</h3><p class="who">For anyone with an open perp</p><p>Paste a Solana or 0x address. Halley reads your positions from Jupiter Perps or Hyperliquid; nothing to connect, nothing to sign. For each one you get the chance of liquidation in 4 hours, a day and a week, and the leverage that keeps it under 5% a day.</p></div>
-      <div><div class="n num">02 · Act</div><h3>Open it at a safe leverage</h3><p class="who">For traders on Pacifica (testnet)</p><p>Open from Halley at the highest leverage that keeps the chance of liquidation under 5%. Size by the dollars you will lose at the stop, see the chance a stop, target or limit entry is touched, and cut or add margin in one tap. Your wallet signs every order; Halley never holds keys or funds.</p></div>
+      <div><div class="n num">02 · Act</div><h3>Open it at a safe leverage</h3><p class="who">For traders on Pacifica and Hyperliquid (testnet)</p><p>Open from Halley at the highest leverage that keeps the chance of liquidation under 5%. Size by the dollars you will lose at the stop, see the chance a stop, target or limit entry is touched, and cut or add margin in one tap. On Pacifica your wallet signs every order; on Hyperliquid it authorises a key that can trade but never withdraw. Halley never holds funds.</p></div>
       <div><div class="n num">03 · Insure</div><h3>Get paid if it happens</h3><p class="who">For traders who want to stay in the trade</p><p>Buy cover on your liquidation price, or open the trade and the cover in one go. Each unit pays 1 mUSDC if the price touches the level before the close. Underwriters take the other side and keep the premium where the crowd overpays the engine.</p></div>
       <div><div class="n num">04 · Earn and guard</div><h3>Funding, with a guard on it</h3><p class="who">For carry traders and anyone holding leverage</p><p>Hold the side funding pays and hedge the price. A guard re-prices the liquidation every minute, adds margin or cuts both legs while the chance is small, and exits when funding turns and would cost more than the fees out. Afterwards, a court tells skill from luck on your real trades.</p></div>
     </div>
     <dl class="how-foot">
       <div><dt>Engine</dt><dd>The Halley model, checked on history. <a href="#record">Track record</a></dd></div>
       <div><dt>Data</dt><dd>CoinGecko prices and history, so any listed token can be priced.</dd></div>
-      <div><dt>Chain</dt><dd>Cover and payouts on Solana devnet. Trades on Pacifica testnet. Test funds from the wallet menu.</dd></div>
+      <div><dt>Chain</dt><dd>Cover and payouts on Solana devnet. Trades on Pacifica and Hyperliquid testnets. Test funds from the wallet menu.</dd></div>
       <div><dt>No wallet?</dt><dd>Guest wallet makes one in your browser. Devnet only.</dd></div>
     </dl>
   </section>
@@ -258,12 +259,21 @@
       <div class="panel tr-court" id="trCourt"></div>
     </div>
   </section>
+  <section id="hyperliquid" data-view="hyperliquid">
+    <div class="sh"><div><h2>Hyperliquid testnet</h2><p>Open and manage Hyperliquid positions from Halley with the same limits as on Pacifica: the leverage is capped where the chance of liquidation stays under 5%, size can come from the dollars at the stop, and a guard can add margin or cut in time. Your EVM wallet signs one message that lets a Halley key trade for your account. That key can never withdraw, and you revoke it the same way.</p></div></div>
+    <div class="tr-grid">
+      <div class="panel" id="hlKey"><div class="t3 tr-p">Connect a wallet to start.</div></div>
+      <div class="panel" id="hlOpen"></div>
+      <div class="panel" id="hlPos"></div>
+      <div class="panel" id="hlCourt"></div>
+    </div>
+  </section>
   <div class="banner hidden" id="banner" data-view="cover"><i></i><span id="bannerText">Live market data is being connected. Prices appear here as soon as it is on.</span></div>
 
 
   <div class="strip" data-site>
     <div><b class="num" id="stripCov">—</b><span id="stripCovL">of 7-day ranges held on history. The target is 80%.</span></div>
-    <div><b>3 venues</b><span>Jupiter Perps and Hyperliquid read without keys; Pacifica to trade</span></div>
+    <div><b>3 venues</b><span>Jupiter Perps read without keys; Pacifica and Hyperliquid to trade</span></div>
     <div><b><span id="nCoins">—</span> coins + long tail</b><span>plus any Solana token with a pool over $100K</span></div>
     <div><b>1 tap</b><span>from the odds to a trade, a policy or a guard</span></div>
   </div>
@@ -336,7 +346,7 @@
   </section>
 
   <section id="court" data-view="mine">
-    <div class="sh"><div><h2>Court on your bets</h2><p>Halley judges your settled bets against the prices you paid. Your perp trades are judged on the Pacifica account screen. A winning streak is not skill until the 95% interval stays above zero, and bets that only ever went one way are called out.</p></div>
+    <div class="sh"><div><h2>Court on your bets</h2><p>Halley judges your settled bets against the prices you paid. Your perp trades are judged on the Pacifica and Hyperliquid screens. A winning streak is not skill until the 95% interval stays above zero, and bets that only ever went one way are called out.</p></div>
       <div class="seg" id="courtTab" role="group" aria-label="Whose bets"><span class="pill"></span><button data-d="mine" aria-pressed="true">Mine</button><button data-d="all" aria-pressed="false">Everyone</button></div></div>
     <div class="panel court">
       <div class="court-v"><div class="k">Verdict</div><div class="v big" id="crV">—</div><p class="t3" id="crWhy">Connect a wallet and settle a few bets to get a verdict.</p></div>

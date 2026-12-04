@@ -909,3 +909,14 @@ body.app #account>.sh .ac-bal{flex-wrap:wrap}
 #carry .sh{align-items:flex-end}
 @media (max-width:720px){.how.how-4{grid-template-columns:1fr}}
 @media (max-width:1080px){.fu{grid-template-columns:1fr}.fu-form{border-right:0;border-bottom:1px solid var(--line)}}
+/* Hyperliquid screen */
+.hl-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 14px;margin:6px 0 4px}
+.hl-f{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--ink-3,inherit);min-width:0}
+.hl-f .hl-in{width:100%}
+.hl-in{width:96px;min-width:0;height:32px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit;font:inherit;font-variant-numeric:tabular-nums}
+.hl-in:focus{outline:none;border-color:var(--acc,currentColor)}
+#hlOpen .ck-row{gap:10px;flex-wrap:wrap}
+#hlOpen .fu-form{padding:4px 20px 0}
+.hl-steps{margin:8px 0 0;padding-left:18px;font-size:13px;line-height:19px}
+.hl-err{padding:8px 0;color:var(--bad,#d55)}
+#hlPos .tr-o span:last-child{display:flex;gap:8px}

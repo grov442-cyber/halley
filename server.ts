@@ -10,6 +10,7 @@ import { q, migrate, pool } from "./db.ts";
 const chain = createRequire(import.meta.url)("./chain.cjs");
 const venues = createRequire(import.meta.url)("./positions.cjs");
 const pac = createRequire(import.meta.url)("./pacifica.cjs");
+const hl = createRequire(import.meta.url)("./hyperliquid.cjs");
 
 const PORT = Number(process.env.PORT ?? 8080);
 const CG_KEY = process.env.COINGECKO_API_KEY ?? "";
@@ -997,6 +998,213 @@ async function agentPrepare(user: string, b: any) {
   return { ref, steps: steps.map(s => ({ label: s.label, message: s.message })), summary: { action: "agent_bind", agent: ag.agent } };
 }
 
+/* ---------------- act on Hyperliquid (testnet) ----------------
+   The user's EVM wallet signs one EIP-712 message that authorises an agent key for their Hyperliquid account; Halley
+   checks the signature recovers to that wallet before relaying it. Hyperliquid signs orders under chain id 1337, which
+   browser wallets refuse to sign while on another chain, so orders are signed by that agent key (as Hyperliquid's own app
+   does). The agent can trade but never withdraw; the user revokes it with one more signature. The same limits as on
+   Pacifica hold here: a position opens only at or under the leverage that keeps the engine's chance of liquidation over
+   the holding time under the limit. */
+const hlPending = new Map<string, any>();
+const hlRef = (v: any) => { const ref = randomBytes(12).toString("hex"); for (const [k, x] of hlPending) if (x.exp < Date.now()) hlPending.delete(k); hlPending.set(ref, { ...v, exp: Date.now() + 120e3 }); return ref; };
+async function hlAgentOf(wallet: string) {
+  const [a] = await q(`select agent, sealed, guard, account from agents where wallet = $1 and venue = 'hyperliquid' and revoked_at is null`, [wallet]);
+  return a ?? null;
+}
+/** The account's positions in the shape positionCard reads (the venue's mark, liquidation price and funding). */
+async function hlPositions(account: string) {
+  const [a, mk] = await Promise.all([hl.account(account), hl.markets()]);
+  return { a, mk, positions: a.positions.map((p: any) => ({ venue: "hyperliquid", network: "testnet", id: p.coin, coin: p.coin, side: p.side, entry: p.entry, qty: p.qty,
+    sizeUsd: p.sizeUsd, collateralUsd: p.margin, leverage: p.margin > 0 ? p.sizeUsd / p.margin : p.leverage, marginType: p.marginType,
+    liquidationPrice: p.liquidationPrice, unrealizedPnl: p.pnl, mark: mk[p.coin]?.mark ?? null, fundingHourly: mk[p.coin]?.funding ?? null })) };
+}
+async function hlState(user: string) {
+  const ag = await hlAgentOf(user);
+  if (!ag) return { network: "testnet", agent: null, automation: hl.automation };
+  const [{ a, mk, positions }, orders] = await Promise.all([hlPositions(ag.account), hl.openOrders(ag.account).catch(() => [])]);
+  const cards = [];
+  for (const p of positions) cards.push(await positionCard(p).catch(() => p));
+  return { network: "testnet", automation: hl.automation, account: ag.account, agent: { address: ag.agent, guard: ag.guard }, funded: a.equity > 0,
+    equity: a.equity, available: a.available, positions: cards, markets: Object.keys(mk).length, limits: PAC_LIMITS,
+    orders: orders.map((o: any) => ({ id: o.oid, symbol: o.coin, side: o.side === "B" ? "long" : "short", type: o.isTrigger ? (o.orderType ?? "trigger").toLowerCase() : "limit",
+      price: Number(o.isTrigger ? o.triggerPx : o.limitPx), amount: Number(o.origSz), filled: Number(o.origSz) - Number(o.sz), reduceOnly: o.reduceOnly })) };
+}
+/** Step 1 of the key: the message the user's wallet signs (bind a fresh agent, or revoke by replacing it with a key nobody keeps). */
+async function hlApprovePrepare(user: string, b: any) {
+  if (!hl.automation) throw new HttpError(503, "automation_off");
+  const evm = String(b.evm ?? "").toLowerCase(), chainId = Number(b.chainId);
+  if (!hl.EVM.test(evm)) throw new HttpError(400, "bad_address");
+  if (!Number.isInteger(chainId) || chainId <= 0) throw new HttpError(400, "bad_chain");
+  const cur = await hlAgentOf(user);
+  if (b.action === "revoke") {
+    if (!cur) throw new HttpError(404, "no_agent");
+    if (cur.account !== evm) throw new HttpError(409, "other_wallet");
+    const nobody = hl.newAgent();   // its sealed key is dropped right here: the slot is taken by a key that cannot be used
+    const t = hl.approveTyped(nobody.agent, chainId);
+    return { ref: hlRef({ user, evm, kind: "revoke", ...t }), typed: t.typed, summary: { action: "revoke" } };
+  }
+  if (cur && cur.account === evm) throw new HttpError(409, "agent_exists");
+  const ag = hl.newAgent(), t = hl.approveTyped(ag.agent, chainId);
+  return { ref: hlRef({ user, evm, kind: "bind", agent: ag, ...t }), typed: t.typed, summary: { action: "bind", agent: ag.agent } };
+}
+async function hlApproveSubmit(user: string, b: any) {
+  const p = hlPending.get(String(b.ref ?? ""));
+  if (!p || p.user !== user || p.exp < Date.now() || !p.typed) throw new HttpError(410, "expired");
+  let who: any;
+  try { who = hl.signerOf(p.typed, String(b.signature ?? "")); } catch { throw new HttpError(400, "bad_signature"); }
+  if (who.address !== p.evm) throw new HttpError(400, "bad_signature");
+  hlPending.delete(String(b.ref));
+  try { await hl.relayApprove(p.action, who.rsv); }
+  catch (e: any) { throw Object.assign(new HttpError(409, /deposit/i.test(e?.detail ?? "") ? "hyperliquid_unfunded" : "venue_rejected"), { extra: { detail: e?.detail ?? null } }); }
+  if (p.kind === "bind")
+    await q(`insert into agents (wallet, venue, agent, sealed, account) values ($1,'hyperliquid',$2,$3,$4)
+      on conflict (wallet, venue) do update set agent = $2, sealed = $3, account = $4, created_at = now(), revoked_at = null, guard = true`, [user, p.agent.agent, p.agent.sealed, p.evm]);
+  else await q(`update agents set revoked_at = now(), sealed = '' where wallet = $1 and venue = 'hyperliquid'`, [user]);
+  await q(`insert into venue_actions (wallet, venue, action, meta) values ($1,'hyperliquid',$2,$3)`, [user, "agent_" + p.kind, JSON.stringify({ account: p.evm })]).catch(() => {});
+  return { ok: true, action: p.kind, account: p.evm };
+}
+/** Orders, leverage, margin, cancels: checked against the limits here, shown to the user, sent once they confirm. */
+async function hlPrepare(user: string, b: any) {
+  const ag = await hlAgentOf(user);
+  if (!ag) throw new HttpError(409, "hl_no_key");
+  const action = String(b.action ?? ""), sym = cleanSym(b.symbol);
+  const { a: acct, mk, positions } = await hlPositions(ag.account);
+  const m = mk[sym], mark = m?.mark;
+  if (!m || !(mark > 0)) throw new HttpError(404, "not_listed");
+  if (!(acct.equity > 0)) throw new HttpError(409, "hyperliquid_unfunded");
+  const pos = positions.find((x: any) => x.coin === sym);
+  const steps: { label: string; action: any }[] = []; let meta: any;
+  if (action === "cancel") {
+    const oid = Number(b.orderId);
+    if (!Number.isInteger(oid) || !(await hl.openOrders(ag.account)).some((o: any) => o.oid === oid)) throw new HttpError(404, "no_order");
+    steps.push({ label: `Cancel ${sym} order ${oid}`, action: hl.cancelAction(m, oid) });
+    meta = { action, symbol: sym, orderId: oid };
+  } else if (action === "open" || action === "limit") {
+    if (pos) throw new HttpError(409, "position_open");
+    const side: "long" | "short" = b.side === "short" ? "short" : "long";
+    const days = Number(b.days), margin = Number(b.margin), want = Number(b.leverage);
+    if (!Number.isInteger(days) || days < 0 || days > 30) throw new HttpError(400, "bad_days");
+    if (!(margin >= PAC_LIMITS.minMargin && margin <= PAC_LIMITS.maxMargin)) throw new HttpError(400, "bad_margin");
+    if (margin > acct.available) throw new HttpError(409, "hyperliquid_low_balance");
+    const a = await assetInfo("c:" + sym);
+    const limit = action === "limit" ? Number(b.price) : null;
+    if (limit != null && !(limit > 0 && (side === "long" ? limit < mark : limit > mark) && Math.abs(limit / mark - 1) < 0.5)) throw new HttpError(400, "bad_price");
+    const entry = limit ?? mark;
+    const risk = await riskOf({ ...a, price: mark }, side, entry, Math.max(1, Math.min(100, want || 1)), days ? days * 24 : 1 / 6);
+    const cap = Math.min(m.maxLeverage, Math.floor(risk.maxLeverage ?? 0));
+    if (cap < 1) throw new HttpError(422, "no_safe_leverage");
+    const lev = Math.floor(want);
+    if (!(lev >= 1)) throw new HttpError(400, "bad_leverage");
+    if (lev > cap) throw Object.assign(new HttpError(422, "above_safe_leverage"), { extra: { safe: cap } });
+    const stop = Number(b.stop) > 0 && (side === "long" ? Number(b.stop) < entry : Number(b.stop) > entry) ? Number(b.stop) : null;
+    const tp = Number(b.tp) > 0 && (side === "long" ? Number(b.tp) > entry : Number(b.tp) < entry) ? Number(b.tp) : null;
+    const riskUsd = Number(b.riskUsd) > 0 ? Number(b.riskUsd) : null;
+    if (riskUsd && !stop) throw new HttpError(400, "stop_needed");
+    const byRisk = riskUsd && stop ? riskUsd / (Math.abs(entry - stop) + entry * 0.0009) * entry : Infinity;   // 0.045% taker each way
+    const notional = Math.min(margin * lev, PAC_LIMITS.maxNotional, byRisk);
+    const sz = hl.roundSz(notional / entry, m.szDecimals);
+    if (sz * entry < 10) throw new HttpError(400, "too_small");                                                   // Hyperliquid's $10 minimum
+    steps.push({ label: `Use isolated margin on ${sym} at ${lev}×`, action: hl.leverageAction(m, lev, true) });
+    const px = hl.roundPx(entry, m.szDecimals);
+    steps.push({ label: limit != null ? `${side === "long" ? "Buy" : "Sell"} ${sz} ${sym} at ${px} (limit)` : `${side === "long" ? "Buy" : "Sell"} ${sz} ${sym} at market`
+      + (tp ? `, take-profit ${hl.roundPx(tp, m.szDecimals)}` : "") + (stop ? `, stop ${hl.roundPx(stop, m.szDecimals)}` : ""),
+      action: hl.orderAction(m, { isBuy: side === "long", sz, px: entry, limit: limit != null, tp, sl: stop }) });
+    const A: Asset = { ...a, price: mark }, H = days ? days * 24 : 24;
+    const [fill, pStop, pTp] = await Promise.all([limit != null ? touchSafe(A, limit, H) : 1, stop ? touchSafe(A, stop, H) : null, tp ? touchSafe(A, tp, H) : null]);
+    meta = { action, symbol: sym, side, leverage: lev, safe: cap, margin, amount: sz, notionalUsd: sz * entry, mark, entry, days, stop, tp, riskUsd,
+      sizedByRisk: byRisk < margin * lev, fillChance: fill, stopChance: pStop, tpChance: pTp, touch: risk.touch, liquidationPrice: risk.liquidationPrice, source: risk.source };
+  } else if (action === "close" || action === "reduce" || action === "margin") {
+    if (!pos) throw new HttpError(404, "no_position");
+    if (action === "close") {
+      steps.push({ label: `Close ${sym} ${pos.side}`, action: hl.orderAction(m, { isBuy: pos.side === "short", sz: hl.roundSz(pos.qty, m.szDecimals), px: mark, reduceOnly: true, slip: 0.03 }) });
+      meta = { action, symbol: sym, amount: pos.qty, mark };
+    } else {
+      const d = await hlDecision(pos, m, acct.available);
+      if (d.act === "hold") throw new HttpError(409, "already_safe");
+      if (action === "margin") {
+        if (pos.marginType !== "isolated") throw new HttpError(409, "cross_margin");
+        if (!(d.usd! >= 1) || d.usd! > acct.available) throw new HttpError(409, "hyperliquid_low_balance");
+        steps.push({ label: `Add ${d.usd!.toFixed(2)} USDC margin to ${sym}`, action: hl.marginAction(m, d.usd!) });
+        meta = { action, symbol: sym, usd: d.usd, safe: d.safe, mark };
+      } else {
+        if (!(d.cut! > 0)) throw new HttpError(409, "no_plan");
+        steps.push({ label: `Cut ${sym} ${pos.side} by ${d.cut}`, action: hl.orderAction(m, { isBuy: pos.side === "short", sz: d.cut!, px: mark, reduceOnly: true, slip: 0.03 }) });
+        meta = { action, symbol: sym, amount: d.cut, safe: d.safe, mark };
+      }
+    }
+  } else if (action === "tpsl") {
+    if (!pos) throw new HttpError(404, "no_position");
+    const tp = Number(b.tp) > 0 && (pos.side === "long" ? Number(b.tp) > mark : Number(b.tp) < mark) ? Number(b.tp) : null;
+    const sl = Number(b.stop) > 0 && (pos.side === "long" ? Number(b.stop) < mark : Number(b.stop) > mark) ? Number(b.stop) : null;
+    if (!tp && !sl) throw new HttpError(400, "bad_level");
+    const o = hl.orderAction(m, { isBuy: pos.side === "long", sz: hl.roundSz(pos.qty, m.szDecimals), px: mark, tp, sl });
+    steps.push({ label: `Set ${sym}${tp ? " take-profit " + hl.roundPx(tp, m.szDecimals) : ""}${sl ? " stop " + hl.roundPx(sl, m.szDecimals) : ""}`,
+      action: { type: "order", orders: o.orders.slice(1), grouping: "positionTpsl" } });
+    meta = { action, symbol: sym, tp, stop: sl, mark };
+  } else throw new HttpError(400, "bad_action");
+  return { ref: hlRef({ user, steps, meta }), steps: steps.map(s => ({ label: s.label })), summary: meta };
+}
+async function hlSubmit(user: string, b: any) {
+  const p = hlPending.get(String(b.ref ?? ""));
+  if (!p || p.user !== user || p.exp < Date.now() || !p.steps) throw new HttpError(410, "expired");
+  hlPending.delete(String(b.ref));
+  const ag = await hlAgentOf(user);
+  if (!ag) throw new HttpError(409, "hl_no_key");
+  const done: any[] = [];
+  for (let i = 0; i < p.steps.length; i++) {
+    try { done.push(await hl.act(ag.sealed, p.steps[i].action, ag.account)); }
+    catch (e: any) { throw Object.assign(new HttpError(409, "venue_rejected"), { extra: { detail: e?.detail ?? e?.message ?? null, step: p.steps[i].label, done: i } }); }
+  }
+  const m = p.meta;
+  await q(`insert into venue_actions (wallet, venue, action, symbol, side, leverage, amount, notional, meta) values ($1,'hyperliquid',$2,$3,$4,$5,$6,$7,$8)`,
+    [user, m.action, m.symbol, m.side ?? null, m.leverage ?? null, m.amount ?? m.usd ?? null, m.notionalUsd ?? (m.amount && m.mark ? m.amount * m.mark : m.usd ?? null), JSON.stringify(m)]).catch(() => {});
+  const st = done.at(-1)?.statuses?.[0];
+  return { ok: true, action: m.action, symbol: m.symbol, orderId: st?.resting?.oid ?? st?.filled?.oid ?? null, filled: st?.filled ?? null };
+}
+/** What the guard would do for one Hyperliquid position: hold, add margin, or cut to the safe size. */
+async function hlDecision(pos: any, m: any, available: number) {
+  const card: any = await positionCard(pos);
+  const plan = card.plan;
+  if (!plan || plan.safe || !(plan.addCollateralUsd > 0 || plan.cutSizeToUsd >= 0)) return { act: "hold" as const, card };
+  const usd = Math.ceil(Number(plan.addCollateralUsd) * 1.02 * 100) / 100;
+  const cutQty = pos.qty * (1 - Number(plan.cutSizeToUsd) / pos.sizeUsd);
+  const cut = hl.roundSz(Math.min(pos.qty, cutQty + 10 ** -m.szDecimals), m.szDecimals);
+  if (pos.marginType === "isolated" && usd > 0 && available >= usd) return { act: "margin" as const, usd, cut, safe: plan.safeLeverage, card };
+  return { act: "cut" as const, usd, cut, safe: plan.safeLeverage, card };
+}
+async function hlGuardApply(wallet: string, ag: any, pos: any, m: any, available: number) {
+  const d = await hlDecision(pos, m, available);
+  if (d.act === "hold") return null;
+  if (d.act === "margin") await hl.act(ag.sealed, hl.marginAction(m, d.usd), ag.account);
+  else if (d.cut > 0) await hl.act(ag.sealed, hl.orderAction(m, { isBuy: pos.side === "short", sz: d.cut, px: m.mark, reduceOnly: true, slip: 0.03 }), ag.account);
+  else return null;
+  await q(`insert into venue_actions (wallet, venue, action, symbol, amount, meta) values ($1,'hyperliquid',$2,$3,$4,$5)`,
+    [wallet, "guard_" + d.act, pos.coin, d.act === "margin" ? d.usd : d.cut, JSON.stringify({ via: "auto" })]).catch(() => {});
+  return d.act === "margin" ? `added ${d.usd.toFixed(2)} USDC margin to ${pos.coin}` : `cut ${pos.coin} by ${d.cut} to the safe size`;
+}
+let hlGuarding = false;
+async function hlGuardTick() {
+  if (hlGuarding || !pool || !hl.automation) return; hlGuarding = true;
+  try {
+    for (const ag of await q(`select wallet, agent, sealed, account from agents where venue = 'hyperliquid' and revoked_at is null and guard`)) {
+      try {
+        const { a, mk, positions } = await hlPositions(ag.account);
+        for (const p of positions) {
+          const done = await hlGuardApply(ag.wallet, ag, p, mk[p.coin], a.available).catch((e: any) => { console.error("hl guard", p.coin, e?.detail ?? e?.message); return null; });
+          if (done) await alertOwner(ag.wallet, "guard", `<b>Guard acted on ${hx(p.coin)} ${p.side} (Hyperliquid)</b>\nHalley ${hx(done)}: the chance of liquidation in 24 hours was over ${MAX_RISK * 100}%.`).catch(() => {});
+        }
+      } catch (e: any) { console.error("hl guard", ag.wallet.slice(0, 6), e?.message); }
+    }
+  } finally { hlGuarding = false; }
+}
+/** Hyperliquid fills in the shape the court reads. */
+async function hlFills(account: string) {
+  return (await hl.fills(account)).filter((f: any) => /^(Open|Close) (Long|Short)$/.test(f.dir)).map((f: any) => {
+    const [k, s] = f.dir.toLowerCase().split(" ");
+    return { symbol: f.coin, side: `${k}_${s}`, amount: f.sz, price: f.px, created_at: f.time, fee: f.fee };
+  });
+}
+
 /* ---------------- path extremes for touch markets (settlement) ---------------- */
 async function pathExtreme(key: string, from: Date, to: Date, dir: string, proof?: any): Promise<number> {
   const lo = dir === "below";
@@ -1366,7 +1574,8 @@ function roundTrips(fills: any[]) {
   return out;
 }
 async function courtTrades(wallet: string) {
-  const fills = await pac.tradeHistory(wallet);
+  const isHl = venues.EVM.test(wallet);
+  const fills = isHl ? await hlFills(wallet) : await pac.tradeHistory(wallet);
   const trips = roundTrips(fills);
   const day = (t: number) => new Date(t).toISOString().slice(0, 10);
   // the engine judges by day: a trade opened and closed on the same day has no daily move to compare with the market
@@ -1381,7 +1590,7 @@ async function courtTrades(wallet: string) {
       .map(t => ({ asset: t.asset, side: t.side, entryDay: day(t.entryAt), exitDay: day(t.exitAt), entry: t.entry, exit: t.exit }));
     verdict = trades.length ? (await engine("/v1/court/trades", { trades, closes })) ?? { verdict: "ENGINE_OFF" } : null;
   }
-  return { wallet, venue: "pacifica", network: "testnet", fills: fills.length, trips: trips.length, judged: judged.length, pnl, fees, verdict,
+  return { wallet, venue: isHl ? "hyperliquid" : "pacifica", network: "testnet", fills: fills.length, trips: trips.length, judged: judged.length, pnl, fees, verdict,
     trades: trips.slice(-30).reverse().map(t => ({ ...t, entryAt: new Date(t.entryAt).toISOString(), exitAt: new Date(t.exitAt).toISOString() })),
     benchmark: "BTC, CoinGecko daily closes" };
 }
@@ -1552,7 +1761,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
     case "/api/pacifica/prepare": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await pacPrepare(me, await body(req))); }
     case "/api/pacifica/levels": return send(res, 200, await pacLevels(Object.fromEntries(q.entries())));
     case "/api/court/trades": { const me = sessionOf(req); const w = String(q.get("wallet") ?? me ?? "");
-      if (!venues.SOL.test(w)) throw new HttpError(400, "bad_address");
+      if (!venues.SOL.test(w) && !venues.EVM.test(w)) throw new HttpError(400, "bad_address");
       return send(res, 200, await cached("ctr:" + w, 60e3, () => courtTrades(w))); }
     case "/api/carry/quote": { const me = sessionOf(req); const b = Object.fromEntries(q.entries());
       return send(res, 200, await cached(`cq:${b.symbol}:${b.usd}:${b.days}:${b.hedge}:${me ?? ""}`, 60e3, () => carryQuote(me, b)), { "cache-control": "no-store" }); }
@@ -1562,6 +1771,13 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
     case "/api/agent/prepare": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await agentPrepare(me, await body(req))); }
     case "/api/agent/guard": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed");
       const b = await body(req); await setGuard(me, b.on === true); return send(res, 200, await carryList(me)); }
+    case "/api/hl": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await hlState(me), { "cache-control": "no-store" }); }
+    case "/api/hl/key/prepare": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await hlApprovePrepare(me, await body(req))); }
+    case "/api/hl/key/submit": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await hlApproveSubmit(me, await body(req))); }
+    case "/api/hl/prepare": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await hlPrepare(me, await body(req))); }
+    case "/api/hl/submit": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await hlSubmit(me, await body(req))); }
+    case "/api/hl/guard": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed");
+      const b = await body(req); await q(`update agents set guard = $2 where wallet = $1 and venue = 'hyperliquid'`, [me, b.on === true]); return send(res, 200, { ok: true }); }
     case "/api/pacifica/submit": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await pacSubmit(me, await body(req))); }
     case "/api/trade": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await prepareTrade(me, await body(req))); }
     case "/api/submit": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await submitTrade(me, await body(req))); }
@@ -2360,4 +2576,5 @@ async function reclaimDue() {
 }
 setInterval(() => reclaimDue().catch(e => console.error("reclaim", e?.message)), 60e3);   // keep the maker wallet funded
 setInterval(() => carryTick().catch(e => console.error("carry", e?.message)), 60e3);    // carries: liquidation chance, funding, fees
-setInterval(() => guardTick().catch(e => console.error("guard", e?.message)), 120e3);   // positions with a guard key
+setInterval(() => guardTick().catch(e => console.error("guard", e?.message)), 120e3);
+setInterval(() => hlGuardTick().catch(e => console.error("hl guard", e?.message)), 120e3);   // positions with a guard key

@@ -157,6 +157,7 @@ export async function migrate() {
     revoked_at timestamptz,
     primary key (wallet, venue)
   )`);
+  await q(`alter table agents add column if not exists account text`);   // the venue account the agent acts for (Hyperliquid: the EVM address)
   // carry: a funding leg on a perp plus a hedge leg, watched as one position until both legs are closed
   await q(`create table if not exists carries (
     id serial primary key,
