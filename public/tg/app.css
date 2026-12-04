@@ -316,3 +316,21 @@ input:focus{outline-color:var(--line-3)}
 .tb-bub span{display:grid;place-items:center;transition:transform .38s var(--spring),opacity .16s}
 .tb-bub span.out{transform:scale(.35);opacity:0}
 .tb-bub svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round}
+
+/* ===== natural depth: flat surfaces, a hairline and one soft shadow; no gradients, no deep insets ===== */
+[data-theme=dark],[data-scheme=dark]{
+  --well:#18181C;--well-sh:inset 0 0 0 1px rgba(255,255,255,.06);
+  --puck:#34343B;--puck-ink:#F1F1F3;--puck-sh:0 1px 2px rgba(0,0,0,.35),inset 0 0 0 1px rgba(255,255,255,.06);
+  --raise:#232329;--raise-sh:inset 0 0 0 1px rgba(255,255,255,.08);
+}
+[data-theme=light],[data-scheme=light]{
+  --well:#EAEAE6;--well-sh:inset 0 0 0 1px rgba(17,17,19,.04);
+  --puck:#FFFFFF;--puck-ink:#151517;--puck-sh:0 1px 2px rgba(17,17,19,.12),0 0 0 1px rgba(17,17,19,.04);
+  --raise:#FFFFFF;--raise-sh:inset 0 0 0 1px rgba(17,17,19,.1);
+}
+.sw:checked{background:var(--acc);box-shadow:none}
+.sw::after,.sw:checked::after{background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25)}
+.btn.acc{background:var(--acc);box-shadow:0 1px 2px rgba(0,0,0,.18)}
+.welcome .btn.big{box-shadow:0 1px 2px rgba(0,0,0,.18)}
+.tb-bub{box-shadow:0 4px 10px -4px rgba(0,0,0,.35)}
+.tabs{box-shadow:0 0 0 1px var(--line),0 8px 24px -12px rgba(0,0,0,.3)}
