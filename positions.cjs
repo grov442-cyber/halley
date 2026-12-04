@@ -1,5 +1,6 @@
-// Read-only: open perp positions of a wallet on Jupiter Perps (Solana mainnet) and Hyperliquid.
+// Read-only: open perp positions of a wallet on Jupiter Perps (Solana mainnet), Pacifica (testnet) and Hyperliquid.
 // Liquidation prices follow each venue's own rules; nothing is signed or sent.
+const pacifica = require("./pacifica.cjs");
 const MINT_COIN = {
   So11111111111111111111111111111111111111112: "SOL",
   "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh": "BTC",
@@ -65,8 +66,15 @@ async function examples() {
 
 const EVM = /^0x[0-9a-fA-F]{40}$/, SOL = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 async function positionsOf(address) {
-  if (EVM.test(address)) return { kind: "evm", positions: await hyperliquid(address.toLowerCase()) };
-  if (SOL.test(address)) return { kind: "solana", positions: await jupiter(address) };
+  if (EVM.test(address)) return { kind: "evm", positions: await hyperliquid(address.toLowerCase()), venues: ["hyperliquid"] };
+  if (SOL.test(address)) {
+    // a Solana wallet can hold positions on both venues; one venue being down does not hide the other
+    const [j, p] = await Promise.allSettled([jupiter(address), pacifica.positions(address)]);
+    if (j.status === "rejected" && p.status === "rejected") throw j.reason;
+    const positions = [...(j.status === "fulfilled" ? j.value : []), ...(p.status === "fulfilled" ? p.value : [])];
+    const venues = ["jupiter", "pacifica"].filter((v, i) => [j, p][i].status === "fulfilled");
+    return { kind: "solana", positions, venues };
+  }
   const e = new Error("bad_address"); e.status = 400; throw e;
 }
 module.exports = { positionsOf, examples, EVM, SOL };

@@ -4,7 +4,7 @@ ENV NODE_ENV=production
 COPY package.json ./
 RUN npm install --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY public ./public
-COPY server.ts db.ts chain.cjs positions.cjs ./
+COPY server.ts db.ts chain.cjs positions.cjs pacifica.cjs ./
 USER node
 EXPOSE 8080
 CMD ["node", "server.ts"]

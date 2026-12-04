@@ -21,7 +21,7 @@ async function api(path, opts = {}) {
 async function apiRaw(path, opts) {
   const r = await fetch(path, { credentials: 'same-origin', ...opts, headers: { 'content-type': 'application/json', ...(opts.headers || {}) } });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(j.error || 'error'), { status: r.status, code: j.error });
+  if (!r.ok) throw Object.assign(new Error(j.error || 'error'), { status: r.status, code: j.error, data: j });
   return j;
 }
 const fmtPx = v => !Number.isFinite(v) ? '—' : v >= 1000 ? '$' + Math.round(v).toLocaleString('en') : v >= 100 ? '$' + v.toFixed(1) : v >= 1 ? '$' + v.toFixed(2) : v >= .01 ? '$' + v.toFixed(4) : '$' + v.toPrecision(3);
@@ -29,6 +29,8 @@ const fmtUsd = v => v >= 1e9 ? '$' + (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? '$'
 const pct = (p, d = 1) => (p * 100).toFixed(d) + '%';
 const dayName = d => new Date(Date.now() + d * 864e5).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
 const short = a => a.slice(0, 4) + '…' + a.slice(-4);
+const VENUE = { jupiter: 'Jupiter Perps', hyperliquid: 'Hyperliquid', pacifica: 'Pacifica testnet' };
+const venueName = v => VENUE[v] ?? v;
 const el = (tag, attrs, parent) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); if (parent) parent.appendChild(n); return n; };
 const COLORS = ['#3A3A40', '#3F5F4F', '#7A5A2E', '#6B4A3A', '#3E4A63', '#5A4466', '#2F5560'];
 const colorOf = s => COLORS[[...s].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORS.length];
@@ -376,6 +378,8 @@ function setMe(address) {
   $('#wallet').textContent = APP ? (address ? short(address) : 'Connect wallet') : 'Open app';
   $('#wallet').classList.toggle('num', Boolean(address));
   $('#acctAddr').textContent = address || '';
+  $('#posMine')?.classList.toggle('hidden', !address);
+  if (APP && address) pacLoad().then(() => CK.res && openLine()); else PAC = null;
   updateOpenBtn(); if (APP && address) refreshBal(); if (APP) { loadLive(); loadCourt(); loadAccount(); } route(false);
 }
 $('#wallet').addEventListener('click', ev => { ev.stopPropagation(); if (!APP) return goView(S.me ? 'home' : 'home'); if (!S.me) return openModal(); $('#acctMenu').classList.toggle('hidden'); });
@@ -676,6 +680,7 @@ function renderCheck() {
   $('#ckTa').innerHTML = r.ta.length ? r.ta.map(s => `<div class="su"><b>${esc(s.figure)}</b> · ${esc(s.tf)} · ${esc(s.side)} · ${esc(s.verdict || '')}
       <span class="h">${s.history?.n ? `On our history (${s.history.n} cases): ${s.history.targetHit != null ? 'target hit ' + pct(s.history.targetHit, 0) + ', stop hit ' + pct(s.history.stopHit, 0) + ', ' : ''}${s.history.expectancyR != null ? (s.history.expectancyR >= 0 ? '+' : '') + s.history.expectancyR.toFixed(2) + 'R a trade' : ''}` : 'Not enough history to judge this figure.'}</span></div>`).join('')
     : `<div class="t3">${eng ? 'No clear setup right now.' : 'Engine coins only.'}</div>`;
+  openLine();
   $('#ckInsTxt').textContent = `Pays 1 mUSDC per unit if ${a.symbol} touches ${fmtPx(L.price)} before ${new Date(r.closesAt).toUTCString().slice(5, 22)} UTC. Opens at ${pctS(L.touch)}, the engine's price.`;
   costLine();
 }
@@ -760,21 +765,22 @@ async function loadPositions(addr) {
   catch (e) { $('#posOut').innerHTML = `<div class="panel pos-msg">${esc(POSERR[e.code] || mErr(e))}</div>`; }
 }
 function renderPositions() {
-  const r = POS.res, venue = r.venues.map(v => v === 'jupiter' ? 'Jupiter Perps' : 'Hyperliquid').join(', ');
+  const r = POS.res, venue = r.venues.map(venueName).join(', ');
   if (!r.positions.length) { $('#posOut').innerHTML = `<div class="panel pos-msg">No open positions on ${esc(venue)} for this wallet. <span class="t3">No position yet? Check a trade below before you open it.</span></div>`; return; }
   const tgl = POS.bot ? ` · <a class="lnk" target="_blank" rel="noopener" href="https://t.me/${encodeURIComponent(POS.bot)}?start=${encodeURIComponent(r.address)}">Watch on Telegram: alerts when the risk climbs</a>` : '';
   $('#posOut').innerHTML = `<div class="t3 pos-src">${r.positions.length} open on ${esc(venue)} · read ${new Date(r.at).toUTCString().slice(17, 22)} UTC · liquidation prices are the venue's own${tgl}</div>` + r.positions.map(posCard).join('');
   document.querySelectorAll('.pc [data-h]').forEach(b => b.addEventListener('click', () => { POS.pick[b.dataset.i] = +b.dataset.h; renderPositions(); }));
   document.querySelectorAll('.pc .pc-buy').forEach(b => b.addEventListener('click', () => insurePosition(+b.dataset.i, b)));
+  document.querySelectorAll('.pc [data-act]').forEach(b => b.addEventListener('click', () => pacAct(+b.dataset.i, b.dataset.act, b)));
 }
 const defTerm = p => (p.policies.find(x => x.fair != null && x.fair >= .01) ?? { hours: 24 }).hours;
 function posCard(p, i) {
   const head = `<div class="pc-h"><b>${esc(p.coin)}</b><span class="tag ${p.side === 'long' ? 'st-yes' : 'st-no'}">${p.side} ${p.leverage ? (+p.leverage).toFixed(1) + '×' : ''}</span>
-    <span class="t3">${p.venue === 'jupiter' ? 'Jupiter Perps' : 'Hyperliquid'}${p.marginType ? ' · ' + esc(p.marginType) : ''}</span><span class="sp"></span>
+    <span class="t3">${esc(venueName(p.venue))}${p.marginType ? ' · ' + esc(p.marginType) : ''}</span><span class="sp"></span>
     <span class="t3 num">size ${fmtUsd(p.sizeUsd)} · margin ${fmtUsd(p.collateralUsd)}${Number.isFinite(p.unrealizedPnl) ? ` · <span class="${p.unrealizedPnl >= 0 ? 'st-yes' : 'st-no'}">${sgnUsd(p.unrealizedPnl)}</span>` : ''}</span></div>`;
   if (!p.covered) return `<div class="panel pc">${head}<p class="t3 pc-pad">Halley does not price ${esc(p.coin)} yet: it is outside the engine list and the top-300 coins.</p></div>`;
   const L = p.liquidation;
-  if (!L) return `<div class="panel pc">${head}<p class="t3 pc-pad">No liquidation price from the venue (fully collateralised or cross margin with room).</p></div>`;
+  if (!L) return `<div class="panel pc">${head}<p class="t3 pc-pad">No liquidation price from the venue (fully collateralised or cross margin with room).</p>${actRow(p, i)}</div>`;
   if (L.note) return `<div class="panel pc">${head}<p class="pc-pad st-no">At or past the liquidation price ${fmtPx(L.price)}.</p></div>`;
   const touch = L.touch.map((t, k) => `<div class="pc-t"><span class="k">next ${hrsText(L.horizons[k])}</span><b class="num">${t == null ? 'far' : pctS(t)}</b><i style="--w:${Math.min(100, (t ?? 0) * 100)}%"></i></div>`).join('');
   const pl = p.plan;
@@ -793,7 +799,7 @@ function posCard(p, i) {
   return `<div class="panel pc">${head}
     <div class="pc-m"><div><span class="k">Mark</span><b class="num">${fmtPx(p.mark)}</b></div><div><span class="k">Liquidation</span><b class="num">${fmtPx(L.price)}</b><small class="t3 num">${(L.distance * 100).toFixed(1)}% away</small></div>
       <div><span class="k">Model</span><b>${p.model === 'engine' ? 'Halley engine' : 'open model'}</b><small class="t3 num">${L.calibration?.coverage80 != null ? `80% ranges held ${pct(L.calibration.coverage80)}` : 'CoinGecko history'}</small></div></div>
-    <div class="pc-ts">${touch}</div>${carryNote(p)}${plan}${ins}</div>`;
+    <div class="pc-ts">${touch}</div>${carryNote(p)}${plan}${actRow(p, i)}${ins}</div>`;
 }
 /* what fees and the wider market do to this position: venue carry, and the coin's perps across venues from CoinGecko */
 function carryNote(p) {
@@ -820,6 +826,81 @@ async function insurePosition(i, b) {
   finally { b.disabled = false; b.textContent = 'Insure ' + hrsText(h); }
 }
 $('#posForm').addEventListener('submit', ev => { ev.preventDefault(); loadPositions($('#posAddr').value); });
+$('#posMine').addEventListener('click', () => S.me && loadPositions(S.me));
+
+/* ================= act: open and manage a Pacifica position (testnet). Every step is a message the user's wallet signs ================= */
+const PACERR = { pacifica_unfunded: 'Fund your Pacifica testnet account first.', pacifica_low_balance: 'Not enough test USDC on Pacifica. Get more below.', not_listed: 'Pacifica does not list this coin.',
+  position_open: 'You already hold this coin on Pacifica. Manage it on the Positions screen.', no_safe_leverage: 'No leverage keeps this trade under the 5% limit over this time.',
+  bad_margin: 'Margin between 10 and 1,000 USDC.', too_small: 'Too small for Pacifica: the order must be worth at least $10.', no_position: 'That position is closed already.',
+  already_safe: 'The position is already under the limit.', cross_margin: 'Margin can only be added to an isolated position.', pacifica_mint_cap: 'This wallet has minted all the test USDC Pacifica allows.',
+  bad_signature: 'The wallet signature did not match. Try again.', no_signer: 'Reconnect your wallet to sign.', venue_rejected: 'Pacifica refused the order.' };
+const pacErr = e => e.code === 'above_safe_leverage' ? `Above the safe leverage. Up to ${e.data?.safe}× keeps it under 5%.` : e.code === 'venue_rejected' && e.data?.detail ? `Pacifica refused it: ${e.data.detail}` : PACERR[e.code] || mErr(e);
+let PAC = null;
+async function signText(text) {
+  const sg = await ensureSigner(), bytes = new TextEncoder().encode(text);
+  if (sg.kind === 'guest') return b64(new Uint8Array(await crypto.subtle.sign('Ed25519', sg.key, bytes)));
+  const [r] = await sg.w.features['solana:signMessage'].signMessage({ account: sg.acc, message: bytes });
+  return b64(r.signature);
+}
+async function pacRun(body, note) {
+  const prep = await api('/api/pacifica/prepare', { method: 'POST', body: JSON.stringify(body) });
+  const signatures = [];
+  for (let k = 0; k < prep.steps.length; k++) { note(`Sign ${k + 1} of ${prep.steps.length} in your wallet: ${prep.steps[k].label}`); signatures.push(await signText(prep.steps[k].message)); }
+  note('Sending to Pacifica…');
+  return api('/api/pacifica/submit', { method: 'POST', body: JSON.stringify({ ref: prep.ref, signatures }) });
+}
+async function pacLoad() { if (!S.me) return PAC = null; try { PAC = await api('/api/pacifica'); } catch { PAC = null; } return PAC; }
+async function pacFund(note) {
+  note('Halley pays the network fee. Sign once to mint 1,000 test USDC and deposit it on Pacifica.');
+  await signAndSend(await api('/api/pacifica/fund', { method: 'POST', body: '{}' }));
+  note('Deposited. Waiting for Pacifica to credit it…');
+  for (let k = 0; k < 30; k++) { await new Promise(r => setTimeout(r, 2000)); RECENT.delete('/api/pacifica'); await pacLoad(); if (PAC?.available >= 10) return; }
+}
+function safeLevOf() { const r = CK.res; return r?.liquidation.maxLeverage ? Math.floor(r.liquidation.maxLeverage) : 0; }
+function openLine() {
+  const r = CK.res, btn = $('#ckOpenBtn'), note = $('#ckOpenNote'); if (!r) return;
+  const major = r.asset.key.startsWith('c:'), safe = safeLevOf(), lev = Math.min(Math.floor(CK.lev), safe), m = Math.max(0, +$('#ckMargin').value || 0);
+  $('#ckOpen').classList.toggle('hidden', !major);
+  if (!S.me) { btn.textContent = 'Connect a wallet'; btn.disabled = false; note.textContent = 'A guest wallet takes one tap. Test funds only.'; return; }
+  if (!PAC) { btn.textContent = 'Open'; btn.disabled = true; note.textContent = 'Reading your Pacifica account…'; return; }
+  if (!PAC.registered || PAC.available < Math.max(10, m)) { btn.textContent = 'Get 1,000 test USDC on Pacifica'; btn.disabled = false;
+    note.textContent = PAC.registered ? `Available on Pacifica: ${PAC.available.toFixed(2)} USDC.` : 'No Pacifica testnet account yet. One signature makes it, Halley pays the fee.'; return; }
+  if (lev < 1) { btn.textContent = 'No safe leverage'; btn.disabled = true; note.textContent = 'No leverage keeps this trade under 5% for this holding time. Hold it shorter or skip it.'; return; }
+  btn.disabled = false; btn.textContent = `Open ${r.side} ${lev}× · ${fmtUsd(m * lev)}`;
+  note.textContent = (Math.floor(CK.lev) > lev ? `You picked ${CK.lev}×. Halley opens at ${lev}×, the most that keeps it under 5%. ` : '') +
+    `Isolated margin, market order, 1% slippage cap${$('#ckStop').value ? ', your stop goes on as a stop loss' : ''}. Available: ${PAC.available.toFixed(2)} USDC.`;
+}
+$('#ckMargin').addEventListener('input', openLine);
+$('#ckOpenBtn').addEventListener('click', async () => {
+  const r = CK.res, btn = $('#ckOpenBtn'), note = t => $('#ckOpenNote').textContent = t; if (!r) return;
+  if (!S.me) return openModal();
+  btn.disabled = true;
+  try {
+    if (!PAC?.registered || PAC.available < Math.max(10, +$('#ckMargin').value || 0)) { await pacFund(note); toast('Test USDC is on your Pacifica account'); return; }
+    const lev = Math.min(Math.floor(CK.lev), safeLevOf());
+    const out = await pacRun({ action: 'open', symbol: r.asset.symbol, side: r.side, leverage: lev, days: r.days, margin: +$('#ckMargin').value, stop: $('#ckStop').value || undefined }, note);
+    toast(`Opened ${out.symbol} ${r.side} ${lev}× on Pacifica`);
+    await pacLoad(); goView('positions'); loadPositions(S.me);
+  } catch (e) { toast(pacErr(e)); }
+  finally { btn.disabled = false; RECENT.delete('/api/pacifica'); await pacLoad(); openLine(); }
+});
+/* the action row on the signed-in wallet's own Pacifica positions: cut to the safe size, add margin, or close */
+function actRow(p, i) {
+  if (p.venue !== 'pacifica' || !S.me || POS.res?.address !== S.me) return '';
+  const pl = p.plan, b = [];
+  if (pl && !pl.safe && pl.cutSizeToUsd != null) b.push(`<button class="btn" data-act="reduce" data-i="${i}" type="button">Cut to ${pl.safeLeverage}×</button>`);
+  if (pl && !pl.safe && pl.addCollateralUsd && p.marginType === 'isolated') b.push(`<button class="btn" data-act="margin" data-i="${i}" type="button">Add ${fmtUsd(pl.addCollateralUsd)} margin</button>`);
+  b.push(`<button class="btn" data-act="close" data-i="${i}" type="button">Close</button>`);
+  return `<div class="pc-act"><span class="t3">On Pacifica testnet, signed by your wallet:</span>${b.join('')}</div>`;
+}
+async function pacAct(i, act, btn) {
+  const p = POS.res.positions[i], was = btn.textContent; btn.disabled = true;
+  try {
+    await pacRun({ action: act, symbol: p.coin }, t => btn.textContent = t.startsWith('Sign') ? 'Sign in wallet…' : 'Sending…');
+    toast(act === 'close' ? `Closed ${p.coin} on Pacifica` : act === 'reduce' ? `Cut ${p.coin} to the safe size` : `Added margin to ${p.coin}`);
+    setTimeout(() => loadPositions(S.me), 1500);
+  } catch (e) { toast(pacErr(e)); btn.disabled = false; btn.textContent = was; }
+}
 (async () => {
   try {
     const { wallets } = await api('/api/positions/examples');
@@ -929,7 +1010,7 @@ $('#heroForm').addEventListener('submit', ev => { ev.preventDefault(); const v =
     }
     if (!p) return;
     const L = p.liquidation, t7 = L.touch[2], pol = p.policies?.find(q => q.hours === 168);
-    $('#hcWho').textContent = `${short(r.address)} on ${p.venue === 'jupiter' ? 'Jupiter Perps' : 'Hyperliquid'}`;
+    $('#hcWho').textContent = `${short(r.address)} on ${venueName(p.venue)}`;
     $('#hcCoin').textContent = p.coin; $('#hcSide').textContent = `${p.side} ${(+p.leverage).toFixed(1)}×`;
     $('#hcSize').textContent = fmtUsd(p.sizeUsd) + ' position';
     $('#hcFoot').innerHTML = `<span>4h <b style="color:${col(L.touch[0])}">${pctS(L.touch[0])}</b></span><span>24h <b style="color:${col(L.touch[1])}">${pctS(L.touch[1])}</b></span><span class="sp"></span>`
@@ -1241,7 +1322,7 @@ function renderProfile() {
   // the signed-in wallet's own perps, if it has any
   const pp = $('#acPerps'), ps = P.perps?.positions ?? [];
   pp.classList.toggle('hidden', !ps.length);
-  if (ps.length) pp.innerHTML = `<div class="ac-h"><h3>Your perps</h3><span class="t3 small">this wallet on ${P.perps.venue === 'hyperliquid' ? 'Hyperliquid' : 'Jupiter Perps'}</span></div>
+  if (ps.length) pp.innerHTML = `<div class="ac-h"><h3>Your perps</h3><span class="t3 small">this wallet on ${esc([...new Set(ps.map(p => venueName(p.venue)))].join(', '))}</span></div>
     <table class="stack"><thead><tr><th>Position</th><th class="r">Size</th><th class="r">Liquidation</th><th class="r">4h</th><th class="r">24h</th><th class="r">7d</th></tr></thead><tbody>${ps.map(p => {
       const L = p.liquidation;
       return `<tr><td>${av(p.coin)}<b>${esc(p.coin)}</b> <span class="t3">${esc(p.side)}${p.leverage ? ` ${Number(p.leverage).toFixed(1)}×` : ''}</span></td>

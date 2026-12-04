@@ -204,7 +204,7 @@ function renderPositions() {
   $$('.insure').forEach(b => b.onclick = () => insurePosition(+b.dataset.i, b));
 }
 function card(p, i) {
-  const venue = p.venue === 'jupiter' ? 'Jupiter' : 'Hyperliquid';
+  const venue = { jupiter: 'Jupiter', hyperliquid: 'Hyperliquid', pacifica: 'Pacifica testnet' }[p.venue] ?? p.venue;
   const head = `<div class="pc-h">${coinAv(p.coin)}<b>${esc(p.coin)}</b><span class="tag ${p.side === 'long' ? 'yes' : 'no'}">${p.side} ${p.leverage ? (+p.leverage).toFixed(1) + '×' : ''}</span><span class="sp"></span><span class="t3 small">${venue}</span></div>`;
   if (!p.covered) return `<div class="card">${head}<div class="pad t3">Halley does not price ${esc(p.coin)} yet.</div></div>`;
   const L = p.liquidation;
@@ -552,7 +552,7 @@ async function loadProfile() {
       <div class="card"><small>Insured</small><b class="num">${I.n}</b><span>${I.n ? `paid ${mu(I.paid)} · back ${mu(I.back)}` : 'no cover bought yet'}</span></div>
       <div class="card"><small>Underwrote</small><b class="num">${U.n}</b><span>${U.n ? `${sgn(U.result)} · ${U.won} of ${U.settled} kept` : 'no cover sold yet'}</span></div>
     </div>
-    ${ps.length ? `<h3 class="me-h">Your perps <span class="t3">${P.perps.venue === 'hyperliquid' ? 'Hyperliquid' : 'Jupiter Perps'}</span></h3>
+    ${ps.length ? `<h3 class="me-h">Your perps <span class="t3">${[...new Set(ps.map(p => ({ jupiter: 'Jupiter Perps', hyperliquid: 'Hyperliquid', pacifica: 'Pacifica testnet' })[p.venue] ?? p.venue))].join(', ')}</span></h3>
     <div class="card list">${ps.map(p => { const L = p.liquidation; return `<div class="it"><span class="me-pos">${coinAv(p.coin)}<span>${esc(p.coin)} ${esc(p.side)}${p.leverage ? ` ${Number(p.leverage).toFixed(1)}×` : ''}<small>${L ? (L.note ? 'at or past liquidation' : `liquidation ${px(L.price)}, ${(L.distance * 100).toFixed(1)}% away`) : 'no liquidation price'}</small></span></span><b class="num">${L?.touch ? pctS(L.touch[1]) : '—'}<small>in 24h</small></b></div>`; }).join('')}</div>` : ''}
     <h3 class="me-h">Plan</h3>
     <div class="card me-plan">

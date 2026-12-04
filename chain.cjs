@@ -90,6 +90,18 @@ async function faucet(wallet, role) {
   const body = await res.json().catch(() => ({}));
   return { ok: res.ok, status: res.status, ...body };
 }
+/** Halley's own test-funds fallback: when the public faucet is rate limited, the builder sends a small amount of its
+ *  mUSDC stock to a new wallet (it pays the fee and the token account). Never below a reserve kept for seeding markets. */
+async function grantUsdc(wallet, amount = 25, reserve = 300) {
+  const kp = keypair(); if (!kp) return { ok: false, error: "chain_not_configured" };
+  if ((await tokenBalance(kp.publicKey, USDC_MINT)) < reserve + amount) return { ok: false, error: "stock_low" };
+  const owner = pk(wallet), to = getAssociatedTokenAddressSync(USDC_MINT, owner), from = getAssociatedTokenAddressSync(USDC_MINT, kp.publicKey);
+  const tx = new Transaction().add(createAssociatedTokenAccountIdempotentInstruction(kp.publicKey, to, owner, USDC_MINT),
+    createTransferCheckedInstruction(from, USDC_MINT, to, kp.publicKey, Math.round(amount * 1e6), 6));
+  const { sendAndConfirmTransaction } = require("@solana/web3.js");
+  const sig = await sendAndConfirmTransaction(connection, tx, [kp], { commitment: "confirmed" });
+  return { ok: true, amount, signature: sig, source: "halley" };
+}
 /** Keep the builder stocked with mUSDC (faucet: once an hour). */
 async function topUpBuilder(minUsdc = 300) {
   const kp = keypair(); if (!kp) return null;
@@ -172,6 +184,43 @@ async function buildPayment(user, amount, opts = {}) {
     message: tx.serializeMessage().toString("base64"), summary: { action: "pay", amount, sponsored: sponsor } };
 }
 
+/* ---------- Pacifica testnet funding: test USDC minted by Pacifica's own devnet program, then deposited ----------
+   Pacifica's testnet runs its program on Solana devnet with a test USDC mint anyone may mint from (a capped amount per
+   wallet). Halley pays the network fee and the rent of the two new accounts, the user signs both steps. */
+const PAC_PROGRAM = new PublicKey("peRPsYCcB1J9jvrs29jiGdjkytxs8uHLmSPLKKP9ptm");
+const PAC_STATE = new PublicKey("2zPRq1Qvdq5A4Ld6WsH7usgCge4ApZRYfhhf5VAjfXxv");
+const PAC_USDC = new PublicKey("USDPqRbLidFGufty2s3oizmDEKdqx7ePTqzDMbf5ZKM");
+const { TransactionInstruction, SystemProgram, VersionedTransaction } = require("@solana/web3.js");
+const { TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID } = require("@solana/spl-token");
+const u64le = (n) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(n)); return b; };
+const meta = (list) => list.map(([pubkey, s, w]) => ({ pubkey, isSigner: Boolean(s), isWritable: Boolean(w) }));
+async function buildPacificaFund(user, amount) {
+  const owner = pk(user), kp = keypair();
+  if (!kp) throw Object.assign(new Error("chain_not_configured"), { status: 503 });
+  const raw = Math.round(amount * 1e6);
+  if (!(raw >= 10e6 && raw <= 1000e6)) throw Object.assign(new Error("bad_amount"), { status: 400 });
+  const ata = getAssociatedTokenAddressSync(PAC_USDC, owner), vault = getAssociatedTokenAddressSync(PAC_USDC, PAC_STATE, true);
+  const [userAcct] = PublicKey.findProgramAddressSync([Buffer.from("user_account"), owner.toBuffer()], PAC_PROGRAM);
+  const [events] = PublicKey.findProgramAddressSync([Buffer.from("__event_authority")], PAC_PROGRAM);
+  const [lamports, ataInfo, uaInfo] = await Promise.all([connection.getBalance(owner), connection.getAccountInfo(ata), connection.getAccountInfo(userAcct)]);
+  const rent = (ataInfo ? 0 : 2_039_280) + (uaInfo ? 0 : 1_002_240) + 10_000;
+  const ixs = [];
+  if (lamports < rent) ixs.push(SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: owner, lamports: rent - lamports }));
+  ixs.push(new TransactionInstruction({ programId: PAC_PROGRAM, data: Buffer.concat([Buffer.from([118, 144, 78, 118, 155, 214, 185, 186]), u64le(raw)]),
+    keys: meta([[owner, 1, 1], [userAcct, 0, 1], [ata, 0, 1], [PAC_USDC, 0, 1], [PAC_STATE, 0, 0], [ASSOCIATED_TOKEN_PROGRAM_ID, 0, 0], [TOKEN_PROGRAM_ID, 0, 0], [SystemProgram.programId, 0, 0]]) }));
+  ixs.push(new TransactionInstruction({ programId: PAC_PROGRAM, data: Buffer.concat([Buffer.from([242, 35, 198, 137, 82, 225, 242, 182]), u64le(raw)]),
+    keys: meta([[owner, 1, 1], [ata, 0, 1], [PAC_STATE, 0, 1], [vault, 0, 1], [TOKEN_PROGRAM_ID, 0, 0], [ASSOCIATED_TOKEN_PROGRAM_ID, 0, 0], [PAC_USDC, 0, 0], [SystemProgram.programId, 0, 0], [events, 0, 0], [PAC_PROGRAM, 0, 0]]) }));
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
+  const tx = new Transaction({ feePayer: kp.publicKey, blockhash, lastValidBlockHeight }).add(...ixs);
+  const sim = await connection.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { sigVerify: false });   // a wallet over Pacifica's mint cap fails here, before anyone signs
+  if (sim.value.err) {
+    const logs = (sim.value.logs || []).join(" ");
+    throw Object.assign(new Error(/MintLimitExceeded|6009/.test(logs) ? "pacifica_mint_cap" : "tx_failed"), { status: 409 });
+  }
+  return { tx: tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64"),
+    message: tx.serializeMessage().toString("base64"), summary: { action: "pacifica_fund", amount, sponsored: true } };
+}
+
 /** Submit a transaction we built: either a fully signed one, or our message plus the user's signature. */
 async function submit({ tx, signature, signed, user }) {
   let t;
@@ -208,5 +257,5 @@ async function wallet(user, pdas = []) {
   return { address: user, sol: lamports / LAMPORTS_PER_SOL, usdc, positions };
 }
 
-module.exports = { PROGRAM_ID: PROGRAM_ID.toBase58(), USDC_MINT: USDC_MINT.toBase58(), builderStatus, topUpBuilder, faucet, treasury, buildPayment,
+module.exports = { grantUsdc, buildPacificaFund, PAC_USDC: PAC_USDC.toBase58(), PROGRAM_ID: PROGRAM_ID.toBase58(), USDC_MINT: USDC_MINT.toBase58(), builderStatus, topUpBuilder, faucet, treasury, buildPayment,
   createMarket, readMarkets, resolveMarket, buildTrade, submit, messageOf, wallet };

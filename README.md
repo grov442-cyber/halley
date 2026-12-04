@@ -112,6 +112,8 @@ credited "Data by CoinGecko" where shown.
   guest wallet is made in the browser (Ed25519 via WebCrypto, devnet only) and funded with test mUSDC.
 - **One signature per trade.** The server builds the transaction, the wallet signs, the server relays only the exact
   message it built; a changed transaction is refused. New wallets with no devnet SOL get the fee sponsored.
+- **Pacifica** (perps on Solana, testnet): open a position from the trade check, cut it to the safe size, add
+  margin or close it, without leaving Halley. See "Act on Pacifica" below.
 - **Blinks** (Solana Actions): every policy and market is a Blink, so cover can be bought or sold from X, Telegram
   or Discord.
 
@@ -140,8 +142,27 @@ use the moved level, and a policy covers the level the fees will have reached by
 
 ## Venues
 
-Positions are read from public venue APIs, nothing is signed: Jupiter Perps (`perps-api.jup.ag`, positions and the
-weekly top traders used as live examples) and Hyperliquid (`api.hyperliquid.xyz/info`, clearinghouse state and mids).
+Positions are read from public venue APIs: Jupiter Perps (`perps-api.jup.ag`, positions and the weekly top traders
+used as live examples), Pacifica testnet (`test-api.pacifica.fi`, positions, marks, funding, account) and Hyperliquid
+(`api.hyperliquid.xyz/info`, clearinghouse state and mids). A Solana wallet is read on Jupiter and Pacifica at once.
+
+## Act on Pacifica (testnet)
+
+Halley does not stop at the number. From the trade check a user opens the position on Pacifica, and on their own
+Pacifica positions they get three buttons: cut to the safe leverage, add the margin that brings the risk under the
+limit, or close.
+
+- **Funding the test account.** One signature: Halley builds a devnet transaction that mints Pacifica's test USDC
+  (Pacifica's own testnet program and mint) and deposits it. Halley pays the network fee and the rent of the new
+  accounts; the transaction is simulated before the user signs, so a wallet over Pacifica's mint cap is told first.
+- **Limits on the server.** A new position opens only at or under the leverage that keeps the engine's chance of
+  liquidation over the chosen holding time under 5% (and under the market's own maximum). Isolated margin, market
+  order, 1% slippage cap, margin between 10 and 1,000 USDC, an optional stop loss from the check.
+- **Non-custodial.** Every Pacifica request is a message the user's wallet signs (Ed25519 over compact, key-sorted
+  JSON, the venue's scheme). The server builds the messages, checks each signature against the exact message it
+  built, and only then relays it. A signature over anything else is refused (`bad_signature`) and nothing is sent.
+  No API key, agent wallet or private key of the user is ever held. Messages expire after 90 seconds.
+- **Builder code.** Orders carry Halley's Pacifica builder code once it is registered (`PACIFICA_BUILDER_CODE`).
 
 ## The risk engine (closed)
 
@@ -155,19 +176,21 @@ engine access every risk number answers `503 engine_unavailable` rather than an 
 An end-to-end script runs the whole product against the live site as a new user: reads live wallets and prices positions,
 checks a trade and a long-tail token, makes a fresh devnet wallet, signs in, gets test funds, opens the account,
 watches a wallet, opens a 10-minute policy, buys cover and sells cover with wallet signatures, checks that a changed
-transaction and a forged signature are refused, waits for Halley to settle it on CoinGecko, receives the settlement
+transaction and a forged signature are refused, funds a Pacifica testnet account, is refused above the safe
+leverage, opens a SOL long on Pacifica at the safe leverage with wallet-signed messages, reads it back priced by the
+engine, is refused a cut that is not needed and a signature over a changed message, closes it, waits for Halley to settle it on CoinGecko, receives the settlement
 alert, claims on chain and checks the result in the account.
 
-**Last run** (4 Dec 2026, against https://halley.live): all 32 steps passed in about 11 minutes. Highlights:
-a live SOL short at 13.3× priced at under 0.1% for 4 hours and 24 hours and about 16% for 7 days; a 10× SOL long
-checked at 29.7% for a week with 5.5× as the safe leverage; POPCAT priced by its mint from pool history; the Free plan
-refused one-minute checks, then Pro was paid with one wallet signature (9 mUSDC to the treasury) and one-minute checks
-turned on; a 10-minute POPCAT policy, opened by mint after the issuer and pool checks, settled on CoinGecko onchain
-1-minute candles with the deciding candle stored; a 10-minute SOL policy opened at the engine's 3.7%, 36.55 YES bought for 2 mUSDC with the fee sponsored, NO
-bought for 1 mUSDC; a changed transaction refused (`tx_changed`), a forged SIWS signature and forged Telegram initData refused (401), the Telegram profile tab answered; Halley settled
-the policy on CoinGecko 3 seconds after the close, the settlement alert reached the account feed, the winning side was
-claimed on chain, the account showed paid 3, got back 1.06, result −1.94, the profile added it up (2 trades, plan Pro)
-and the public revenue page showed the creator fees and the Pro payment.
+**Last run** (4 Dec 2026, against https://halley.live): 37 of 38 steps passed in about 11 minutes. Highlights:
+a Pacifica testnet account funded with one signature (Halley paid the fee); 20× on SOL refused, 5× allowed as the most
+that keeps the 7-day chance of liquidation under 5%; a SOL long opened at 5× with three wallet-signed messages
+(isolated margin, leverage, market order), read back as an isolated 5× long with a 4.0% chance for the week, an
+unneeded cut refused, a signature over a changed message refused (`bad_signature`, nothing relayed), and the position
+closed; a 10-minute SOL policy opened at the engine's price, cover bought and sold, a changed transaction refused
+(`tx_changed`), settled on CoinGecko after the close, claimed on chain; the Free plan refused one-minute checks and Pro
+was paid with one wallet signature; forged SIWS and Telegram signatures refused (401). The one miss: the long-tail
+market could not be opened because Halley's devnet market maker was low on test mUSDC after a day of test runs
+(`503 maker_needs_usdc`); the long-tail path itself passed in the previous runs.
 
 The script lives in the private app repository with the rest of the server code.
 
@@ -175,7 +198,7 @@ The script lives in the private app repository with the rest of the server code.
 
 Everything in this repository and on the live site: the web app and API, Postgres schema, CoinGecko integration,
 guest wallet and SIWS sign-in, pm-AMM policies, trading, sponsored fees, settlement on period highs and lows, claim,
-Blinks, positions from Jupiter Perps and Hyperliquid, the trade check, insurance from a live position, selling
+Blinks, positions from Jupiter Perps, Pacifica and Hyperliquid, opening and managing Pacifica positions from Halley, the trade check, insurance from a live position, selling
 cover, the account with alerts, the Telegram bot and mini app, the court, and the two public tests of accuracy. Not
 built during the hackathon: the closed risk engine.
 

@@ -140,11 +140,12 @@
   </section>
 
   <section id="positions" class="pos" data-view="positions">
-    <div class="sh"><div><h2>Positions</h2><p>Paste a Solana wallet (Jupiter Perps) or a 0x address (Hyperliquid). Each open position gets the chance of liquidation in 4 hours, a day and a week, a plan, and cover you can buy.</p></div></div>
+    <div class="sh"><div><h2>Positions</h2><p>Paste a Solana wallet (Jupiter Perps, Pacifica testnet) or a 0x address (Hyperliquid). Each open position gets the chance of liquidation in 4 hours, a day and a week, a plan, and cover you can buy.</p></div></div>
     <form class="panel pos-in" id="posForm" autocomplete="off">
       <label class="search"><svg class="icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
-        <input id="posAddr" placeholder="Solana wallet (Jupiter Perps) or 0x address (Hyperliquid)" aria-label="Wallet address" spellcheck="false"></label>
+        <input id="posAddr" placeholder="Solana wallet or 0x address (Hyperliquid)" aria-label="Wallet address" spellcheck="false"></label>
       <button class="btn btn-acc" type="submit">Show the odds</button>
+      <button class="btn hidden" type="button" id="posMine">My positions</button>
       <div class="pos-ex t3" id="posEx">Live wallets: loading…</div>
     </form>
     <div id="posOut" class="pos-out"></div>
@@ -196,6 +197,13 @@
         <label class="amt"><span>Cover</span><input id="ckCover" type="number" min="1" max="500" step="1" value="50" inputmode="decimal"><span class="t3">mUSDC</span></label>
         <button class="btn btn-acc btn-lg" id="ckInsure" type="button">Insure</button>
         <small class="t3" id="ckCost">—</small>
+      </div>
+      <div class="ck-ins ck-open" id="ckOpen">
+        <div><b>Open it on Pacifica</b> <span class="tag">testnet</span>
+          <p class="t3" id="ckOpenTxt">Halley opens the position at the leverage that keeps the chance of liquidation under 5%. Your wallet signs every step. Halley never holds your keys or funds.</p></div>
+        <label class="amt"><span>Margin</span><input id="ckMargin" type="number" min="10" max="1000" step="1" value="100" inputmode="decimal"><span class="t3">USDC</span></label>
+        <button class="btn btn-lg" id="ckOpenBtn" type="button">Open</button>
+        <small class="t3" id="ckOpenNote">—</small>
       </div>
     </div>
     <div class="ck-more">

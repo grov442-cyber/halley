@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import { q, migrate, pool } from "./db.ts";
 const chain = createRequire(import.meta.url)("./chain.cjs");
 const venues = createRequire(import.meta.url)("./positions.cjs");
+const pac = createRequire(import.meta.url)("./pacifica.cjs");
 
 const PORT = Number(process.env.PORT ?? 8080);
 const CG_KEY = process.env.COINGECKO_API_KEY ?? "";
@@ -424,9 +425,9 @@ function carryOf(p: any): { usdPerHour: number; ratePerHour: number; source: str
     if (hrs < 1 || !(paid > 0)) return null;
     return { usdPerHour: paid / hrs, ratePerHour: paid / hrs / p.sizeUsd, source: "Jupiter borrow fee, average since the position opened" };
   }
-  if (p.venue === "hyperliquid" && Number.isFinite(p.fundingHourly)) {
+  if ((p.venue === "hyperliquid" || p.venue === "pacifica") && Number.isFinite(p.fundingHourly)) {
     const rate = p.fundingHourly * (p.side === "long" ? 1 : -1);
-    return { usdPerHour: p.sizeUsd * rate, ratePerHour: rate, source: "Hyperliquid funding, current hourly rate" };
+    return { usdPerHour: p.sizeUsd * rate, ratePerHour: rate, source: p.venue === "pacifica" ? "Pacifica funding, next hourly rate" : "Hyperliquid funding, current hourly rate" };
   }
   return null;
 }
@@ -499,7 +500,117 @@ async function positionsReport(address: string) {
   const list = raw.positions.slice(0, 12);
   const cards = [];
   for (const p of list) cards.push(await positionCard(p));        // sequential: keeps the engine load flat
-  return { address, kind: raw.kind, venues: raw.kind === "evm" ? ["hyperliquid"] : ["jupiter"], positions: cards, at: new Date().toISOString() };
+  return { address, kind: raw.kind, venues: raw.venues ?? (raw.kind === "evm" ? ["hyperliquid"] : ["jupiter"]), positions: cards, at: new Date().toISOString() };
+}
+
+/* ---------------- act: open and manage a position on Pacifica (testnet) from Halley ----------------
+   Non-custodial. Halley builds each venue message, the user's wallet signs it, Halley checks the signature against the
+   message it built and relays it unchanged. Limits live here, on the server: a new position opens only at or under
+   the leverage that keeps the engine's chance of liquidation over the holding time under the limit. */
+const B58S = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+function b58encode(buf: Buffer) {
+  let n = 0n; for (const x of buf) n = n * 256n + BigInt(x);
+  let out = ""; while (n > 0n) { out = B58S[Number(n % 58n)] + out; n /= 58n; }
+  for (const x of buf) { if (x) break; out = "1" + out; }
+  return out;
+}
+const PAC_LIMITS = { minMargin: 10, maxMargin: 1000, maxNotional: 5000 };
+const pacPending = new Map<string, { user: string; steps: any[]; exp: number; meta: any }>();
+async function pacState(user: string) {
+  const [acct, positions, mk] = await Promise.all([pac.account(user).catch(() => null), pac.positions(user).catch(() => []), pac.markets().catch(() => ({}))]);
+  return {
+    network: "testnet", registered: Boolean(acct), builder: Boolean(pac.BUILDER_CODE),
+    balance: acct ? Number(acct.balance) : 0, equity: acct ? Number(acct.account_equity) : 0, available: acct ? Number(acct.available_to_spend) : 0,
+    pending: acct ? Number(acct.pending_balance) : 0, positions, markets: Object.keys(mk).length, limits: PAC_LIMITS,
+  };
+}
+async function pacFund(user: string) {
+  const t = await chain.buildPacificaFund(user, 1000);
+  const ref = randomBytes(12).toString("hex");
+  for (const [k, v] of pending) if (v.exp < Date.now()) pending.delete(k);
+  pending.set(ref, { message: t.message, user, pda: "", action: "pacifica_fund", amount: 1000, shares: null, exp: Date.now() + 120e3, kind: "pfund" });
+  return { ref, tx: t.tx, message: t.message, summary: t.summary };
+}
+async function pacPrepare(user: string, b: any) {
+  const action = String(b.action ?? ""), sym = String(b.symbol ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const [mk, px, acct] = await Promise.all([pac.markets(), pac.prices(), pac.account(user).catch(() => null)]);
+  const m = mk[sym], mark = px[sym]?.mark;
+  if (!m || !(mark > 0)) throw new HttpError(404, "not_listed");
+  if (!acct) throw new HttpError(409, "pacifica_unfunded");
+  const [settings, mine] = await Promise.all([pac.settings(user), pac.positions(user)]);
+  const cur = settings.find((x: any) => x.symbol === sym), pos = mine.find((x: any) => x.coin === sym);
+  const steps: any[] = []; let meta: any;
+  if (action === "open") {
+    if (pos) throw new HttpError(409, "position_open");
+    const side: "long" | "short" = b.side === "short" ? "short" : "long";
+    const days = Number(b.days), margin = Number(b.margin), want = Number(b.leverage);
+    if (!Number.isInteger(days) || days < 0 || days > 30) throw new HttpError(400, "bad_days");
+    if (!(margin >= PAC_LIMITS.minMargin && margin <= PAC_LIMITS.maxMargin)) throw new HttpError(400, "bad_margin");
+    if (margin > Number(acct.available_to_spend)) throw new HttpError(409, "pacifica_low_balance");
+    const a = await assetInfo("c:" + sym);
+    const risk = await riskOf({ ...a, price: mark }, side, mark, Math.max(1, Math.min(100, want || 1)), days ? days * 24 : 1 / 6);
+    const cap = Math.min(m.maxLeverage, Math.floor(risk.maxLeverage ?? 0));
+    if (cap < 1) throw new HttpError(422, "no_safe_leverage");
+    const lev = Math.floor(want);
+    if (!(lev >= 1)) throw new HttpError(400, "bad_leverage");
+    if (lev > cap) throw Object.assign(new HttpError(422, "above_safe_leverage"), { extra: { safe: cap } });
+    const notional = Math.min(margin * lev, PAC_LIMITS.maxNotional);
+    const amount = pac.roundDown(notional / mark, m.lot);
+    if (Number(amount) * mark < m.minUsd) throw new HttpError(400, "too_small");
+    const stop = Number(b.stop) > 0 && (side === "long" ? Number(b.stop) < mark : Number(b.stop) > mark) ? Number(b.stop) : null;
+    if (!m.isolatedOnly && !cur?.isolated) steps.push(pac.step("/account/margin", "update_margin_mode", { symbol: sym, is_isolated: true }, `Use isolated margin on ${sym}`));
+    if ((Number(cur?.leverage) || m.maxLeverage) !== lev) steps.push(pac.step("/account/leverage", "update_leverage", { symbol: sym, leverage: lev }, `Set ${sym} leverage to ${lev}×`));
+    steps.push(pac.orderStep({ symbol: sym, amount, side: side === "long" ? "bid" : "ask", reduceOnly: false, stop, tick: m.tick }, `${side === "long" ? "Buy" : "Sell"} ${amount} ${sym} at market`));
+    meta = { action, symbol: sym, side, leverage: lev, safe: cap, margin, amount: Number(amount), notionalUsd: Number(amount) * mark, mark, days, stop,
+      touch: risk.touch, liquidationPrice: risk.liquidationPrice, source: risk.source };
+  } else if (action === "reduce" || action === "close" || action === "margin") {
+    if (!pos) throw new HttpError(404, "no_position");
+    if (action === "close") {
+      steps.push(pac.orderStep({ symbol: sym, amount: pac.roundDown(pos.qty, m.lot), side: pos.side === "long" ? "ask" : "bid", reduceOnly: true, tick: m.tick }, `Close ${sym} ${pos.side}`));
+      meta = { action, symbol: sym, amount: pos.qty, mark };
+    } else {
+      const card: any = await positionCard(pos);
+      const plan = card.plan;
+      if (!plan || plan.safe) throw new HttpError(409, "already_safe");
+      if (action === "reduce") {
+        if (!(plan.cutSizeToUsd >= 0)) throw new HttpError(409, "no_plan");
+        const cutQty = pos.qty * (1 - plan.cutSizeToUsd / pos.sizeUsd);
+        const amount = pac.roundDown(Math.min(pos.qty, cutQty + m.lot), m.lot);    // one lot more, so it lands under the limit
+        if (!(Number(amount) > 0)) throw new HttpError(409, "no_plan");
+        steps.push(pac.orderStep({ symbol: sym, amount, side: pos.side === "long" ? "ask" : "bid", reduceOnly: true, tick: m.tick }, `Cut ${sym} ${pos.side} by ${amount}`));
+        meta = { action, symbol: sym, amount: Number(amount), toUsd: plan.cutSizeToUsd, safe: plan.safeLeverage, mark };
+      } else {
+        if (pos.marginType !== "isolated") throw new HttpError(409, "cross_margin");
+        const add = Math.ceil(Math.min(Number(plan.addCollateralUsd) * 1.02, Number(acct.available_to_spend)) * 100) / 100;
+        if (!(add >= 1)) throw new HttpError(409, "pacifica_low_balance");
+        steps.push(pac.step("/positions/add_isolated_margin", "add_isolated_margin", { symbol: sym, amount: add.toFixed(6) }, `Add ${add.toFixed(2)} USDC margin to ${sym}`));
+        meta = { action, symbol: sym, usd: add, safe: plan.safeLeverage, mark };
+      }
+    }
+  } else throw new HttpError(400, "bad_action");
+  const ref = randomBytes(12).toString("hex");
+  for (const [k, v] of pacPending) if (v.exp < Date.now()) pacPending.delete(k);
+  pacPending.set(ref, { user, steps, exp: Date.now() + 85e3, meta });
+  return { ref, steps: steps.map(s => ({ label: s.label, message: s.message })), summary: meta, builder: Boolean(pac.BUILDER_CODE) };
+}
+async function pacSubmit(user: string, b: any) {
+  const p = pacPending.get(String(b.ref ?? ""));
+  if (!p || p.user !== user || p.exp < Date.now()) throw new HttpError(410, "expired");
+  const sigs = Array.isArray(b.signatures) ? b.signatures.map((x: any) => Buffer.from(String(x), "base64")) : [];
+  if (sigs.length !== p.steps.length) throw new HttpError(400, "bad_request");
+  // every signature must be the user's, over exactly the message we built: nothing else is relayed
+  p.steps.forEach((s, i) => { if (!verifyEd25519(user, Buffer.from(s.message), sigs[i])) throw new HttpError(400, "bad_signature"); });
+  pacPending.delete(String(b.ref));
+  const done: any[] = [];
+  for (let i = 0; i < p.steps.length; i++) {
+    try { done.push(await pac.relay(user, p.steps[i], b58encode(sigs[i]))); }
+    catch (e: any) { throw Object.assign(new HttpError(409, "venue_rejected"), { extra: { detail: e?.detail ?? null, step: p.steps[i].label, done: i } }); }
+  }
+  const m = p.meta;
+  await q(`insert into venue_actions (wallet, venue, action, symbol, side, leverage, amount, notional, meta) values ($1,'pacifica',$2,$3,$4,$5,$6,$7,$8)`,
+    [user, m.action, m.symbol, m.side ?? null, m.leverage ?? null, m.amount ?? m.usd ?? null, m.notionalUsd ?? (m.amount && m.mark ? m.amount * m.mark : m.usd ?? null), JSON.stringify(m)]).catch(() => {});
+  cache.delete("pos:" + user); cache.delete("prof:" + user);
+  return { ok: true, action: m.action, symbol: m.symbol, orderId: done.at(-1)?.order_id ?? null };
 }
 
 /* ---------------- path extremes for touch markets (settlement) ---------------- */
@@ -725,6 +836,10 @@ async function submitTrade(user: string, b: any) {
     sig = await chain.submit({ tx: b.tx, signature: b.signature, user });
   } else throw new HttpError(400, "bad_request");
   pending.delete(String(b.ref));
+  if (p.kind === "pfund") {
+    await q(`insert into venue_actions (wallet, venue, action, amount, tx) values ($1,'pacifica','fund',$2,$3)`, [user, p.amount, sig]).catch(() => {});
+    return { signature: sig, funded: p.amount };
+  }
   if (p.kind === "pro") {   // the payment confirmed on chain: extend the plan from today or from its current end
     const [a] = await q(`update accounts set plan_until = greatest(coalesce(plan_until, now()), now()) + make_interval(days => $2) where address = $1 returning plan_until`, [user, PLANS.pro.days]);
     await q(`insert into payments (wallet, kind, amount, tx, until) values ($1,'pro',$2,$3,$4) on conflict do nothing`, [user, p.amount, sig, a?.plan_until ?? null]);
@@ -734,6 +849,15 @@ async function submitTrade(user: string, b: any) {
   await q(`insert into trades (pda, wallet, action, amount, shares, tx) values ($1,$2,$3,$4,$5,$6) on conflict do nothing`, [p.pda, user, p.action, p.amount || null, p.shares, sig]);
   cache.forEach((_, k) => { if (k.startsWith("cs:")) cache.delete(k); });
   return { signature: sig };
+}
+/** Fallback when the public faucet is busy: a little mUSDC from Halley's own stock, once a day per wallet. */
+async function grantTestFunds(me: string) {
+  const [{ n: had }] = await q(`select count(*)::int n from payments where wallet = $1 and kind = 'grant' and at > now() - interval '1 day'`, [me]);
+  if (had) return null;
+  const g = await chain.grantUsdc(me).catch((e: any) => ({ ok: false, error: e?.message }));
+  if (!g.ok) { console.error("grant", g.error); return null; }
+  await q(`insert into payments (wallet, kind, amount, tx) values ($1,'grant',$2,$3) on conflict do nothing`, [me, g.amount, g.signature]);
+  return g;
 }
 async function myWallet(user: string) {
   const rows = await q(`select distinct pda from trades where wallet = $1 union select pda from markets where creator = $1`, [user]);
@@ -991,13 +1115,21 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
     case "/api/insure": { if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await openInsurance(me, await body(req))); }
     case "/api/assets": return send(res, 200, { engine: [...(await universe())].sort() }, { "cache-control": "public, max-age=3600" });
     case "/api/market": return send(res, 200, await getMarket(q.get("pda") ?? ""));
+    case "/api/pacifica": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await pacState(me), { "cache-control": "no-store" }); }
+    case "/api/pacifica/fund": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await pacFund(me)); }
+    case "/api/pacifica/prepare": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await pacPrepare(me, await body(req))); }
+    case "/api/pacifica/submit": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await pacSubmit(me, await body(req))); }
     case "/api/trade": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await prepareTrade(me, await body(req))); }
     case "/api/submit": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await submitTrade(me, await body(req))); }
     case "/api/wallet": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await myWallet(me)); }
     case "/api/faucet": {
       const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in");
       const r = await chain.faucet(me, "player");
-      return send(res, r.ok ? 200 : r.status === 429 ? 429 : 502, r.ok ? { ok: true, usdc: r.amount, sol: r.sol ?? 0 } : { error: r.status === 429 ? "faucet_wait" : "faucet_error", detail: r.error });
+      if (r.ok) return send(res, 200, { ok: true, usdc: r.amount, sol: r.sol ?? 0 });
+      // the public faucet is busy: Halley sends a little from its own stock, once a day per wallet
+      const g = await grantTestFunds(me);
+      if (g) return send(res, 200, { ok: true, usdc: g.amount, sol: 0, source: "halley" });
+      return send(res, r.status === 429 ? 429 : 502, { error: r.status === 429 ? "faucet_wait" : "faucet_error", detail: r.error });
     }
     case "/api/maker": return send(res, 200, await cached("maker", 30e3, () => chain.builderStatus()));
     case "/api/court": {
@@ -1061,10 +1193,12 @@ createServer(async (req, res) => {
     if (url.pathname.startsWith("/api/")) return await api(req, res, url);
     return await serveStatic(res, url.pathname);
   } catch (e) {
-    const status = e instanceof HttpError ? e.status : e instanceof RangeError ? 400 : 500;
-    const msg = e instanceof HttpError ? e.message : e instanceof RangeError ? "bad_request" : "server_error";
+    // our own modules (chain, venues) throw plain errors with a status and a short code: pass those through as they are
+    const own = !(e instanceof HttpError) && Number.isInteger((e as any)?.status) && /^[a-z_0-9]{3,40}$/.test(String((e as Error)?.message));
+    const status = e instanceof HttpError || own ? (e as any).status : e instanceof RangeError ? 400 : 500;
+    const msg = e instanceof HttpError || own ? (e as Error).message : e instanceof RangeError ? "bad_request" : "server_error";
     if (status >= 500 && !(e instanceof HttpError)) console.error("error", (e as Error)?.message);
-    send(res, status, { error: msg });
+    send(res, status, { error: msg, ...((e as any)?.extra ?? {}) });
   }
 }).listen(PORT, () => console.log(`halley listening on ${PORT}; data ${CG_KEY ? "on" : "off"}; model ${ENGINE.url ? "engine" : "open"}`));
 
@@ -1565,7 +1699,7 @@ async function profile(owner: string) {
   const [cov, mine, pays, [t]] = await Promise.all([
     cached("cov:" + owner, 10e3, () => accountCover(owner)),
     report(owner).catch(() => null),
-    q(`select kind, amount, tx, until, at from payments where wallet = $1 order by at desc limit 12`, [owner]),
+    q(`select kind, amount, tx, until, at from payments where wallet = $1 and kind = 'pro' order by at desc limit 12`, [owner]),
     q(`select count(*)::int trades, coalesce(sum(${LEG}),0)::float vol, count(distinct pda)::int markets, min(at) first from trades where wallet = $1 and action <> 'claim'`, [owner]),
   ]);
   const rows: any[] = cov.rows;

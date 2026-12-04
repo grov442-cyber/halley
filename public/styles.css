@@ -862,3 +862,10 @@ body.app .tbl table{min-width:640px}
 body.app #account>.sh{flex-wrap:wrap;row-gap:12px}
 body.app #account>.sh .ac-bal{flex-wrap:wrap}
 @media (max-width:720px){body.app .app-tag{display:none!important}}
+
+/* act: open and manage a position on Pacifica */
+.ck-open{border-top:1px solid var(--line);margin-top:4px}
+.ck-open .tag{vertical-align:2px}
+.pc-act{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 16px;border-top:1px solid var(--line)}
+.pc-act .t3{flex:1 1 100%;font-size:12px}
+@media (min-width:700px){.pc-act .t3{flex:1 1 auto}}

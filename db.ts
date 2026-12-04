@@ -126,4 +126,20 @@ export async function migrate() {
     until timestamptz,
     at timestamptz not null default now()
   )`);
+  // act: what users opened, cut, closed or funded on a venue through Halley (the venue holds the position)
+  await q(`create table if not exists venue_actions (
+    id serial primary key,
+    wallet text not null,
+    venue text not null,
+    action text not null,
+    symbol text,
+    side text,
+    leverage double precision,
+    amount double precision,
+    notional double precision,
+    tx text,
+    meta jsonb,
+    at timestamptz not null default now()
+  )`);
+  await q(`create index if not exists venue_actions_wallet on venue_actions (wallet, id desc)`);
 }
