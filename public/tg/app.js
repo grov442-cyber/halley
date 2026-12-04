@@ -86,24 +86,26 @@ const startParam = TG?.initDataUnsafe?.start_param || params.get('w') || '';
    Bubble and bump ride one spring; the bump widens a little with speed, the icon grows in on arrival. ---------------- */
 const NAV = (() => {
   const nav = $('#tabs'), row = $('#tabs .tb-row'), path = $('#tbPath'), bub = $('#tbBub'), icon = $('#tbIcon');
-  const TOP = 26, H = 64, R = 22;            // bar top inside the nav box, bar height, bar corner radius
-  const BR = 24, GAP = 6, CY = TOP + 4;      // bubble radius, ring of bar around it, bubble centre (a little below the bar edge)
+  const TOP = 30, H = 62, R = 24;            // bar top inside the nav box, bar height, bar corner radius
+  const BR = 24, GAP = 6, CY = TOP + 2;      // bubble radius, gap between bubble and bar, bubble centre sits on the bar edge
+  const PAD = 14;                             // tabs start a little in from the bar ends
   let x = null, v = 0, target = 0, raf = 0, swap = 0;
-  const center = k => row.clientWidth / 4 * (k + .5);
+  const center = k => PAD + (row.clientWidth - 2 * PAD) / 4 * (k + .5);
+  // the bar's top edge dips into a cradle under the bubble (a notch with a gap), with soft shoulders on both sides
   function shape(cx, stretch) {
-    const w = nav.clientWidth, Rb = BR + GAP + stretch * .25, bot = TOP + H;
-    const a = Math.acos(Math.min(.98, (CY - TOP + 9) / Rb));          // where the bump leaves the bar: 9px above its edge
-    const sx = Rb * Math.sin(a), py = CY - Rb * Math.cos(a), k = 7;
-    const F = Math.max(6, Math.min(16 + stretch * .4, cx - sx - 4, w - cx - sx - 4));   // fillet length, shorter near the ends
+    const w = nav.clientWidth, Rn = BR + GAP + stretch * .2, bot = TOP + H;
+    const py = TOP + 7, dy = py - CY, sx = Math.sqrt(Rn * Rn - dy * dy);   // where the shoulder meets the cradle
+    const tx = dy / Rn, ty = sx / Rn, k = 10;                                // cradle tangent there, going down
+    const F = Math.max(5, Math.min(18 + stretch * .3, cx - sx - 3, w - cx - sx - 3));
     const L = cx - sx - F, Rr = cx + sx + F;
-    const r0 = Math.max(4, Math.min(R, L)), r1 = Math.max(4, Math.min(R, w - Rr));
+    const r0 = Math.max(3, Math.min(R, L)), r1 = Math.max(3, Math.min(R, w - Rr));
     const d = `M0 ${TOP + r0} Q0 ${TOP} ${r0} ${TOP} L${L} ${TOP}`
-      + ` C${L + F * .6} ${TOP} ${cx - sx - k * Math.cos(a)} ${py + k * Math.sin(a)} ${cx - sx} ${py}`
-      + ` A${Rb} ${Rb} 0 0 1 ${cx + sx} ${py}`
-      + ` C${cx + sx + k * Math.cos(a)} ${py + k * Math.sin(a)} ${Rr - F * .6} ${TOP} ${Rr} ${TOP}`
+      + ` C${L + F * .55} ${TOP} ${cx - sx - k * tx} ${py - k * ty} ${cx - sx} ${py}`
+      + ` A${Rn} ${Rn} 0 0 0 ${cx + sx} ${py}`
+      + ` C${cx + sx + k * tx} ${py - k * ty} ${Rr - F * .55} ${TOP} ${Rr} ${TOP}`
       + ` L${w - r1} ${TOP} Q${w} ${TOP} ${w} ${TOP + r1} L${w} ${bot - R} Q${w} ${bot} ${w - R} ${bot} L${R} ${bot} Q0 ${bot} 0 ${bot - R} Z`;
     path.setAttribute('d', d);
-    const s = Math.min(.1, Math.abs(v) / 8000);
+    const s = Math.min(.08, Math.abs(v) / 9000);
     bub.style.transform = `translate(${cx - BR}px, ${CY - BR}px) scale(${1 + s}, ${1 - s * .5})`;
   }
   function tick() {

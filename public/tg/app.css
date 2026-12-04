@@ -362,3 +362,12 @@ select.sel-native{position:absolute!important;width:1px!important;height:1px!imp
 .tb-bub{top:0;left:0;width:48px;height:48px;border:0;box-shadow:0 3px 8px -3px rgba(0,0,0,.35);transform-origin:center}
 .tb-bub svg{width:21px;height:21px}
 .tabs button small{bottom:8px}
+
+/* ===== bottom bar: the bar is notched under the bubble; the bubble floats in the cradle ===== */
+.tabs{height:92px}
+.tb-row{top:30px;height:62px;left:14px;right:14px}
+.tb-bub{box-shadow:0 6px 14px -6px rgba(0,0,0,.45)}
+.tabs button small{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);opacity:0}
+/* the active tab's name sits in the bar, under the cradle */
+.tabs button small{position:absolute!important;left:0;right:0;bottom:7px;width:auto;height:auto;clip:auto;overflow:visible;text-align:center;font:500 11px/14px var(--face);color:var(--ink);opacity:0;transform:translateY(3px);transition:opacity .2s,transform .35s var(--spring)}
+.tabs button.on small{opacity:1;transform:none;transition-delay:.12s}
