@@ -126,7 +126,9 @@ Two sources, both on Solana, both live on devnet and shown on the site with numb
    every minute. The user pays from their own wallet with one signature, straight to the treasury; the server extends
    the plan only after the transfer confirms.
 
-Every signed-in wallet has a profile (site and Telegram app): plan, cover bought and its result, cover sold and its
+halley.live is the shell: what Halley is, how it earns, the Telegram app and the public track record. The product
+is the app at [halley.live/app](https://halley.live/app): Overview, My cover, Wallets and signals, Plan, Positions,
+Check a trade and Cover market, each on its own screen. Every signed-in wallet has a profile (web app and Telegram app): plan, cover bought and its result, cover sold and its
 result, volume and fees paid, and the risk of the wallet's own perps.
 
 ## Fees move the liquidation price

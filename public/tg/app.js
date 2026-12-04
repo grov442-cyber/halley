@@ -536,7 +536,7 @@ async function loadProfile() {
   if (!P?.linked) {
     box.innerHTML = `<div class="card me-link"><div class="me-ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></div>
       <b>Link your Halley account</b><p class="t3">Your cover, results, plan and the perps of your own wallet show up here. On halley.live connect your wallet, open the account and press Connect Telegram.</p>
-      <a class="btn acc full" href="https://halley.live/#account" target="_blank" rel="noopener" id="meGo">Open my account on halley.live</a></div>`;
+      <a class="btn acc full" href="https://halley.live/app#wallets" target="_blank" rel="noopener" id="meGo">Open my account on halley.live</a></div>`;
     $('#meGo').addEventListener('click', ev => { if (TG?.openLink) { ev.preventDefault(); TG.openLink(ev.currentTarget.href); } });
     return;
   }
@@ -545,19 +545,23 @@ async function loadProfile() {
   const until = P.plan.until ? new Date(P.plan.until).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
   const ps = P.perps?.positions ?? [];
   box.innerHTML = `<div class="card me-head"><span class="me-ava" style="--h:${hue(P.address)}">${esc(P.address.slice(0, 2))}</span>
-      <div><b class="num">${esc(short(P.address))}</b><small>Since ${since} <span class="me-badge ${pro ? 'pro' : ''}">${pro ? 'Pro' : 'Free'}</span></small></div></div>
+      <div><b class="num">${esc(short(P.address))}</b><small>Since ${since} · linked to halley.live</small></div><span class="me-badge ${pro ? 'pro' : ''}">${pro ? 'Pro' : 'Free'}</span></div>
     <div class="me-kpis">
       <div class="card"><small>Net result</small><b class="num ${P.total.result > .005 ? 'up' : P.total.result < -.005 ? 'down' : ''}">${sgn(P.total.result)}</b><span>mUSDC${P.total.claimable > .005 ? ` · ${mu(P.total.claimable)} to claim` : ''}</span></div>
-      <div class="card"><small>Traded</small><b class="num">${mu(A.volume)}</b><span>${A.trades} trades · ${mu(A.feesPaid)} fees</span></div>
+      <div class="card"><small>Traded</small><b class="num">${mu(A.volume)}</b><span>${A.trades} trade${A.trades === 1 ? '' : 's'} · ${mu(A.feesPaid)} fees</span></div>
       <div class="card"><small>Insured</small><b class="num">${I.n}</b><span>${I.n ? `paid ${mu(I.paid)} · back ${mu(I.back)}` : 'no cover bought yet'}</span></div>
       <div class="card"><small>Underwrote</small><b class="num">${U.n}</b><span>${U.n ? `${sgn(U.result)} · ${U.won} of ${U.settled} kept` : 'no cover sold yet'}</span></div>
     </div>
     ${ps.length ? `<h3 class="me-h">Your perps <span class="t3">${P.perps.venue === 'hyperliquid' ? 'Hyperliquid' : 'Jupiter Perps'}</span></h3>
     <div class="card list">${ps.map(p => { const L = p.liquidation; return `<div class="it"><span class="me-pos">${coinAv(p.coin)}<span>${esc(p.coin)} ${esc(p.side)}${p.leverage ? ` ${Number(p.leverage).toFixed(1)}×` : ''}<small>${L ? (L.note ? 'at or past liquidation' : `liquidation ${px(L.price)}, ${(L.distance * 100).toFixed(1)}% away`) : 'no liquidation price'}</small></span></span><b class="num">${L?.touch ? pctS(L.touch[1]) : '—'}<small>in 24h</small></b></div>`; }).join('')}</div>` : ''}
     <h3 class="me-h">Plan</h3>
-    <div class="card list">
-      <div class="it"><span>${pro ? `Pro until ${until}` : 'Free'}<small>${P.plan.watching} of ${P.plan.wallets} wallets watched on the site · checks every ${pro ? 'minute' : '5 minutes'}</small></span><span class="me-badge ${pro ? 'pro' : ''}">${pro ? 'Pro' : 'Free'}</span></div>
-      <a class="it" href="https://halley.live/#account" target="_blank" rel="noopener" id="mePlan"><span>${pro ? 'Extend Pro' : `Go Pro · ${P.plan.price} mUSDC a month`}<small>25 wallets, checks every minute. Paid from your wallet on halley.live.</small></span><b>›</b></a>
+    <div class="card me-plan">
+      <div class="pl-t"><b>${pro ? 'Pro' : 'Free'} plan</b><span class="t3">${pro ? `until ${until}` : 'no charge'}</span></div>
+      <div class="pl-u"><span>Watched wallets</span><b class="num">${P.plan.watching} of ${P.plan.wallets}</b></div>
+      <div class="pl-bar"><i style="width:${Math.min(100, P.plan.watching / P.plan.wallets * 100)}%"></i></div>
+      <div class="pl-u"><span>Checks</span><b>every ${pro ? 'minute' : '5 minutes'}</b></div>
+      <a class="btn ${pro ? 'ghost' : 'acc'} full" href="https://halley.live/app#plan" target="_blank" rel="noopener" id="mePlan">${pro ? 'Extend Pro on halley.live' : `Go Pro · ${P.plan.price} mUSDC a month`}</a>
+      ${pro ? '' : '<p class="t3">25 wallets and checks every minute. You pay from your wallet on halley.live, one signature.</p>'}
     </div>`;
   $('#mePlan').addEventListener('click', ev => { if (TG?.openLink) { ev.preventDefault(); TG.openLink(ev.currentTarget.href); } });
 }

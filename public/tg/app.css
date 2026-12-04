@@ -399,3 +399,16 @@ select.sel-native{position:absolute!important;width:1px!important;height:1px!imp
 
 .carry{display:grid;gap:6px;margin:0 14px 12px;padding:10px 12px;border-radius:12px;background:var(--bg-3);font-size:13px;line-height:18px;color:var(--ink2)}
 .carry b{color:var(--ink);font-weight:500}
+
+.me-head>div{flex:1;min-width:0}
+.me-head .me-badge{align-self:flex-start}
+.me-plan{padding:16px}
+.me-plan .pl-t{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:12px}
+.me-plan .pl-t b{font-size:17px;font-weight:600}
+.me-plan .pl-t span{font-size:13px}
+.me-plan .pl-u{display:flex;justify-content:space-between;font-size:14px;padding:6px 0;color:var(--ink2)}
+.me-plan .pl-u b{color:var(--ink);font-weight:500}
+.me-plan .pl-bar{height:6px;border-radius:3px;background:var(--bg-3);overflow:hidden;margin:2px 0 8px}
+.me-plan .pl-bar i{display:block;height:100%;border-radius:3px;background:var(--acc)}
+.me-plan .btn{margin-top:12px}
+.me-plan p{margin:10px 0 0;font-size:13px;line-height:18px;text-align:center}

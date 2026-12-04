@@ -1198,8 +1198,8 @@ async function onMessage(m: any) {
       ? `Linked to wallet <b>${hx(shortA(String(owner)))}</b>. Alerts from your Halley account will arrive here, and the wallets you watch on the site are now in the app. You can change or turn off alerts in either place.`
       : "This link has expired. Open your account on halley.live and press Connect Telegram again.",
       reply_markup: owner
-        ? { inline_keyboard: [[{ text: "Open Halley", web_app: { url: APP_URL() } }], [{ text: "Back to halley.live", url: `${SITE()}/?linked=1#account` }]] }
-        : { inline_keyboard: [[{ text: "Open halley.live", url: `${SITE()}/#account` }]] } }).catch(e => console.error("tg", e?.message));
+        ? { inline_keyboard: [[{ text: "Open Halley", web_app: { url: APP_URL() } }], [{ text: "Open my Halley account", url: `${SITE()}/app?linked=1#wallets` }]] }
+        : { inline_keyboard: [[{ text: "Open my Halley account", url: `${SITE()}/app#wallets` }]] } }).catch(e => console.error("tg", e?.message));
     return;
   }
   const w = cmd === "/start" && (venues.EVM.test(arg) || venues.SOL.test(arg)) ? arg : undefined;

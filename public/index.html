@@ -19,7 +19,8 @@
     <svg viewBox="0 0 20 20" aria-hidden="true"><defs><linearGradient id="lg" x1="1" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#FF6A3D"/><stop offset="1" stop-color="#FF6A3D" stop-opacity="0"/></linearGradient></defs>
       <path d="M2 4 L14.2 12.6 L12.6 14.2 Z" fill="url(#lg)"/><circle cx="14.5" cy="14.5" r="3.5" fill="#FF6A3D"/></svg>
     Halley</a>
-  <nav><a href="#account" id="navAcc" class="hidden">Account</a><a href="#how">How it works</a><a href="#earn">Revenue</a><a href="#positions">Positions</a><a href="#telegram">Telegram</a><a href="#check">Check</a><a href="#live">Cover</a><a href="#court">Court</a><a href="#record">Track record</a></nav>
+  <nav class="site-nav"><a href="#how">How it works</a><a href="#telegram">Telegram</a><a href="#earn">Revenue</a><a href="#record">Track record</a><a href="/app#home" id="navAcc" class="hidden">Account</a></nav>
+  <span class="app-tag">App</span>
   <span class="sp"></span>
   <span class="net"><i></i>Solana devnet</span>
   <button class="theme-btn" id="theme" aria-label="Switch theme">
@@ -33,7 +34,19 @@
 </div></header>
 
 <main class="wrap">
-  <section class="hero">
+  <aside class="app-nav" data-app aria-label="Halley app">
+    <div class="an-g">Your account</div>
+    <a href="#home" data-v="home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"/></svg>Overview</a>
+    <a href="#mine" data-v="mine"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/></svg>My cover</a>
+    <a href="#wallets" data-v="wallets"><svg viewBox="0 0 24 24"><path d="M4 7h16v12H4zM4 7l2-3h12l2 3M16 13h2"/></svg>Wallets and signals</a>
+    <a href="#plan" data-v="plan"><svg viewBox="0 0 24 24"><path d="M5 12l4 4 10-10"/></svg>Plan</a>
+    <div class="an-g">Tools</div>
+    <a href="#positions" data-v="positions"><svg viewBox="0 0 24 24"><path d="M3 17l6-6 4 4 8-8M15 7h6v6"/></svg>Positions</a>
+    <a href="#check" data-v="check"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg>Check a trade</a>
+    <a href="#cover" data-v="cover"><svg viewBox="0 0 24 24"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Cover market</a>
+    <div class="an-foot"><a href="/#record">Track record</a><a href="https://t.me/HalleyLive_bot?startapp" target="_blank" rel="noopener">Telegram app</a><a href="/">halley.live</a></div>
+  </aside>
+  <section class="hero" data-site>
     <div class="hero-l in-1">
       <div class="eyebrow"><i></i>For perp traders on Jupiter and Hyperliquid</div>
       <h1>Know the odds of your liquidation.<span>Insure it before it happens.</span></h1>
@@ -42,7 +55,7 @@
         <input id="heroAddr" placeholder="Solana or 0x wallet address" aria-label="Wallet address" spellcheck="false">
         <button class="btn btn-acc btn-lg" type="submit">Show the odds</button>
       </form>
-      <div class="hero-s t3">No sign-in, nothing to sign. <a href="https://t.me/HalleyLive_bot?startapp" target="_blank" rel="noopener">Get it in Telegram</a></div>
+      <div class="hero-s t3">No sign-in, nothing to sign. <a href="/app#check">Check a trade</a> · <a href="https://t.me/HalleyLive_bot?startapp" target="_blank" rel="noopener">Get it in Telegram</a></div>
       <div class="hero-facts">
         <div><b class="num">4h · 24h · 7d</b><span>liquidation odds per position</span></div>
         <div><b class="num" id="heroCov">—</b><span id="heroCovL">said vs happened, scored on history</span></div>
@@ -61,28 +74,32 @@
     </div>
   </section>
 
-  <section id="account" class="acc hidden" aria-label="Your account">
-    <div class="sh"><div><h2>Your account</h2><p class="num t3" id="acAddr"></p></div>
+  <section id="account" class="acc" data-view="home mine wallets plan" aria-label="Your account">
+    <div class="sh"><div><h2 id="acTitle">Overview</h2><p class="num t3" id="acAddr"></p></div>
       <div class="ac-bal"><span class="num" id="acBal">—</span><button class="btn btn-2" id="acFunds">Get test mUSDC</button></div></div>
-    <div class="panel ac-prof" id="acProf"></div>
+    <div class="panel ac-gate" id="acGate"><div class="me-ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></div>
+      <h3>Connect a Solana wallet</h3><p class="t3">Your profile, cover, watched wallets, signals and plan live here. You sign a short message; it sends nothing and costs nothing. No wallet? A guest wallet is made in your browser.</p>
+      <button class="btn btn-acc btn-lg" id="acGateGo">Connect wallet</button></div>
+    <div class="panel ac-prof" id="acProf" data-sub="home"></div>
     <div class="ac-grid">
 <div class="ac-main">
-      <div class="panel ac-setup hidden" id="acSetup"></div>
-      <div class="panel ac-perps hidden" id="acPerps"></div>
-      <div class="panel ac-cover">
+      <div class="panel ac-setup hidden" id="acSetup" data-sub="home"></div>
+      <div class="panel ac-perps hidden" id="acPerps" data-sub="home"></div>
+      <div class="panel ac-cover" data-sub="home mine">
         <div class="ac-h"><h3>Your cover</h3><span class="t3 small num" id="acTot"></span></div>
         <div id="acCover"></div>
       </div>
-        <div class="panel ac-feedp"><div class="ac-h"><h3>Alert feed</h3><span class="t3 small">risk, positions, settlements</span></div><div class="ac-feed" id="acFeed"></div></div>
+        <div class="panel ac-feedp" data-sub="home wallets"><div class="ac-h"><h3>Alert feed</h3><span class="t3 small">risk, positions, settlements</span></div><div class="ac-feed" id="acFeed"></div></div>
       </div>
       <div class="ac-side">
-        <div class="panel ac-plan" id="acPlan"></div>
-        <div class="panel ac-watch">
+        <div class="panel ac-plan" id="acPlan" data-sub="plan"></div>
+        <div class="panel ac-pays" id="acPays" data-sub="plan"></div>
+        <div class="panel ac-watch" data-sub="wallets">
           <div class="ac-h"><h3>Watched wallets</h3><span class="t3 small" id="acWn"></span></div>
           <div id="acWatch"></div>
           <form class="ac-add" id="acAdd" autocomplete="off"><input id="acAddIn" placeholder="Solana or 0x address" aria-label="Wallet to watch" spellcheck="false"><button class="btn btn-2" type="submit">Watch</button></form>
         </div>
-        <div class="panel ac-alerts">
+        <div class="panel ac-alerts" data-sub="wallets">
           <div class="ac-h"><h3>Alerts</h3><label class="sw-l"><input type="checkbox" class="sw" id="stOn"><span>On</span></label></div>
           <div class="ac-set" id="acSet"></div>
         </div>
@@ -90,7 +107,7 @@
     </div>
   </section>
 
-  <section id="how">
+  <section id="how" data-site>
     <div class="sh"><div><h2>How it works</h2><p>Halley prices one thing: the chance your liquidation price gets touched. Everything else is built on that number.</p></div></div>
     <div class="panel how">
       <div><div class="n num">01 · Check</div><h3>See how close you are</h3><p class="who">For anyone with an open perp</p><p>Paste a Solana or 0x address. Halley reads your positions from Jupiter Perps or Hyperliquid; nothing to connect, nothing to sign. For each one you get the chance of liquidation in 4 hours, a day and a week, and the leverage that keeps it under 5% a day.</p></div>
@@ -105,7 +122,7 @@
     </dl>
   </section>
 
-  <section id="earn">
+  <section id="earn" data-site>
     <div class="sh"><div><h2>How Halley earns</h2><p>Two sources, both settled on Solana. Halley opens every policy at the engine's price, so it earns on the volume, not on a spread against you.</p></div></div>
     <div class="earn">
       <div class="panel earn-c"><div class="n num">01 · Trading fees</div><h3>1% of every trade</h3>
@@ -122,8 +139,8 @@
     <p class="earn-note t3">Solana devnet: every amount here is test mUSDC. The numbers come from Halley's records of trades and payments, and every one of them is a Solana transaction.</p>
   </section>
 
-  <section id="positions" class="pos in-3">
-    <div class="step"><b class="num">1</b>Your positions · straight from the venue</div>
+  <section id="positions" class="pos" data-view="positions">
+    <div class="sh"><div><h2>Positions</h2><p>Paste a Solana wallet (Jupiter Perps) or a 0x address (Hyperliquid). Each open position gets the chance of liquidation in 4 hours, a day and a week, a plan, and cover you can buy.</p></div></div>
     <form class="panel pos-in" id="posForm" autocomplete="off">
       <label class="search"><svg class="icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
         <input id="posAddr" placeholder="Solana wallet (Jupiter Perps) or 0x address (Hyperliquid)" aria-label="Wallet address" spellcheck="false"></label>
@@ -133,7 +150,7 @@
     <div id="posOut" class="pos-out"></div>
   </section>
 
-  <section id="telegram" class="tgx">
+  <section id="telegram" class="tgx" data-site>
     <div class="tgx-copy">
       <div class="step"><b class="num">2</b>Halley in Telegram</div>
       <h2>The odds follow you. The chart doesn't have to.</h2>
@@ -149,8 +166,8 @@
     <div class="tgx-phone"><div class="tgx-frame"><div class="tgx-screen" id="tgxScreen"><iframe class="tgx-app" id="tgxApp" title="Halley Telegram app, live" loading="lazy" data-src="/tg/?embed=1"></iframe></div></div></div>
   </section>
 
-  <div class="step in-3"><b class="num">3</b>No position yet · check the trade first</div>
-  <div class="panel ck in-3" id="check">
+  <div class="sh" data-view="check"><div><h2>Check a trade</h2><p>No position yet? Price it before you open it: the chance of liquidation for the term, the leverage that keeps it under 5% a day, and what the market around it looks like.</p></div></div>
+  <div class="panel ck" id="check" data-view="check">
     <form class="ck-form" id="ckForm" autocomplete="off">
       <label class="search ck-asset"><svg class="icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
         <input id="ckQ" placeholder="BTC, SOL or any Solana token" aria-label="Asset" spellcheck="false"><span class="tag" id="ckSrc">engine</span>
@@ -187,18 +204,17 @@
     </div>
   </div>
 
-  <div class="banner hidden" id="banner"><i></i><span id="bannerText">Live market data is being connected. Prices appear here as soon as it is on.</span></div>
+  <div class="banner hidden" id="banner" data-view="cover"><i></i><span id="bannerText">Live market data is being connected. Prices appear here as soon as it is on.</span></div>
 
 
-  <div class="strip">
+  <div class="strip" data-site>
     <div><b class="num" id="stripCov">—</b><span id="stripCovL">of 7-day ranges held on history. The target is 80%.</span></div>
     <div><b>2 venues</b><span>Jupiter Perps and Hyperliquid, read without keys</span></div>
     <div><b><span id="nCoins">—</span> coins + long tail</b><span>plus any Solana token with a pool over $100K</span></div>
     <div><b>1 tap</b><span>from the odds to a policy on pm-AMM</span></div>
   </div>
 
-  <section id="live">
-    <div class="step"><b class="num">4</b>Cover · buy it or sell it</div>
+  <section id="live" data-view="cover">
     <div class="sh"><div><h2>Policies on the market</h2><p>Every policy is a market on pm-AMM. YES pays 1 mUSDC if the price touches the level before the close. Halley opens it at the engine's price and settles it on the CoinGecko low or high for the period. The small number next to the crowd price shows how far traders have moved it.</p></div>
       <div class="seg" id="liveTab" role="group" aria-label="Markets filter"><span class="pill"></span><button data-d="live" aria-pressed="true">Live</button><button data-d="mine" aria-pressed="false">Mine</button><button data-d="settled" aria-pressed="false">Settled</button></div></div>
     <div class="panel tbl">
@@ -209,7 +225,7 @@
     </div>
   </section>
 
-  <section id="sell">
+  <section id="sell" data-view="cover">
     <div class="sh"><div><h2>Sell cover</h2><p>Buying NO is selling cover: you keep the premium unless the level is touched. Halley re-prices every live market against the current price and checks whether the level was already hit. Where the crowd pays more than the engine, the expected return is positive. It is an average over many policies, after the 2% fee, not a promise on one.</p></div></div>
     <div class="panel tbl">
       <table>
@@ -219,7 +235,7 @@
     </div>
   </section>
 
-  <section id="levels">
+  <section id="levels" data-view="cover">
     <div class="sh"><div><h2>Price any level</h2><p>Ask whether any Solana token ends above or below a price on a date. Halley prices it and opens the market at that price. Drag the level on the chart.</p></div></div>
   <div class="panel inst" id="inst">
     <div class="inst-bar">
@@ -265,8 +281,7 @@
   </div>
   </section>
 
-  <section id="court">
-    <div class="step"><b class="num">5</b>After · luck or skill</div>
+  <section id="court" data-view="mine">
     <div class="sh"><div><h2>Court</h2><p>Halley judges your settled bets against the prices you paid. A winning streak is not skill until the 95% interval stays above zero, and bets that only ever went one way are called out.</p></div>
       <div class="seg" id="courtTab" role="group" aria-label="Whose bets"><span class="pill"></span><button data-d="mine" aria-pressed="true">Mine</button><button data-d="all" aria-pressed="false">Everyone</button></div></div>
     <div class="panel court">
@@ -277,7 +292,7 @@
   </section>
 
 
-  <section id="record">
+  <section id="record" data-site>
     <div class="sh"><div><h2>Track record</h2><p>Every chance Halley gives is a claim you can check. We log it, wait until its term ends and compare it with what the price did. If we say 10%, about one level in ten should get touched.</p></div>
       <div class="seg" id="qaTab" role="group" aria-label="Test"><span class="pill"></span><button data-d="fwd" aria-pressed="true">Live test</button><button data-d="back" aria-pressed="false">On history</button></div></div>
     <div class="panel qa" id="qa"><div class="qa-wait t3">Loading the checks…</div></div>

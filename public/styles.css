@@ -802,3 +802,63 @@ select.sel-native{position:absolute!important;width:1px!important;height:1px!imp
 .pc-carry .k{font-size:12px;color:var(--ink-3)}
 .pc-carry b{color:var(--ink);font-weight:500}
 .ck-cg{margin:8px 0 0}
+
+/* ===== two modes: the site is the shell, /app is the product ===== */
+body:not(.app) [data-app], body:not(.app) [data-view], .app-tag{display:none!important}
+body.app [data-site], body.app .site-nav, body.app .step{display:none!important}
+body.app [data-view]:not(.v-on){display:none!important}
+body.app [data-sub]:not(.s-on){display:none!important}
+body.app .app-tag{display:inline-flex!important;align-items:center;height:22px;padding:0 9px;margin-left:10px;border-radius:99px;background:var(--bg-3);color:var(--ink-2);font-size:12px;font-weight:500}
+body.app main.wrap{display:grid;grid-template-columns:220px minmax(0,1fr);column-gap:32px;align-items:start;padding-top:28px}
+body.app main.wrap>*:not(.app-nav){grid-column:2;min-width:0}
+body.app main.wrap>section,body.app main.wrap>.sh{padding-top:0;margin-top:0}
+body.app main.wrap>section+section{margin-top:40px}
+.app-nav{grid-column:1;grid-row:1 / span 40;position:sticky;top:84px;display:flex;flex-direction:column;gap:2px}
+.app-nav .an-g{font-size:12px;color:var(--ink-3);padding:14px 12px 6px}
+.app-nav .an-g:first-child{padding-top:0}
+.app-nav a{display:flex;align-items:center;gap:10px;height:38px;padding:0 12px;border-radius:10px;font-size:14px;color:var(--ink-2);text-decoration:none;transition:background-color .2s,color .2s}
+.app-nav a svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.app-nav a:hover{background:var(--bg-2);color:var(--ink)}
+.app-nav a.on{background:var(--bg-3);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
+.app-nav a.on svg{color:var(--acc-text)}
+.app-nav .an-foot{display:flex;flex-direction:column;gap:0;margin-top:18px;padding-top:12px;border-top:1px solid var(--line)}
+.app-nav .an-foot a{height:32px;font-size:13px;color:var(--ink-3)}
+/* account inside the app: one column of what this view needs */
+body.app #account .ac-grid{grid-template-columns:1fr}
+body.app #account .ac-side{grid-template-columns:repeat(auto-fit,minmax(320px,1fr));align-items:start}
+body.app[data-view=plan] #account .ac-side{grid-template-columns:minmax(0,1fr) minmax(0,1.4fr)}
+body.app[data-view=plan] #account .ac-main,body.app[data-view=wallets] #account .ac-main{display:contents}
+body.app #account .ac-main:empty{display:none}
+#account .ac-gate{display:none}
+#account.gated .ac-gate{display:grid;justify-items:center;text-align:center;gap:10px;padding:48px 24px;max-width:560px;margin:8px auto}
+#account.gated .ac-gate h3{margin:4px 0 0;font-size:20px;font-weight:500}
+#account.gated .ac-gate p{margin:0 0 10px;font-size:14px;line-height:22px}
+#account.gated .panel:not(.ac-gate),#account.gated .ac-bal{display:none!important}
+.ac-gate .me-ic{width:52px;height:52px;border-radius:16px;display:grid;place-items:center;background:var(--bg-3);color:var(--ink-2)}
+.ac-gate .me-ic svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+.ac-pays table{width:100%}
+.ac-pays .lnk{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+.pl-cmp{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:14px 20px 20px}
+.pl-cmp>div{display:grid;gap:6px;padding:14px;border-radius:12px;background:var(--bg-3);font-size:13px;color:var(--ink-2)}
+.pl-cmp>div.pro{box-shadow:inset 0 0 0 1px var(--acc-soft);background:color-mix(in srgb,var(--acc) 6%,var(--bg-3))}
+.pl-cmp b{font-size:14px;font-weight:500;color:var(--ink);margin-bottom:2px}
+@media (max-width:900px){
+  body.app main.wrap{display:block;padding-top:12px}
+  .app-nav{position:sticky;top:56px;z-index:20;flex-direction:row;overflow-x:auto;gap:4px;margin:0 -16px 18px;padding:8px 16px;background:var(--bg);border-bottom:1px solid var(--line);scrollbar-width:none}
+  .app-nav::-webkit-scrollbar{display:none}
+  .app-nav .an-g,.app-nav .an-foot{display:none}
+  .app-nav a{flex:none;height:34px;font-size:13px}
+  body.app[data-view=plan] #account .ac-side{grid-template-columns:1fr}
+  .pl-cmp{grid-template-columns:1fr}
+}
+body.app .ac-prof{grid-template-columns:1fr}
+body.app .ac-kpis{border-top:1px solid var(--line)}
+body.app .ac-kpis>div:first-child{border-left:0}
+.ac-bal .num{white-space:nowrap}
+@media (max-width:720px){body.app .ac-kpis>div{border-left:0}body.app .ac-kpis>div:nth-child(even){border-left:1px solid var(--line)}}
+body.app .tbl{overflow-x:auto}
+body.app .tbl table{min-width:640px}
+@media (max-width:1180px){body.app .hide-m{display:none}}
+body.app #account>.sh{flex-wrap:wrap;row-gap:12px}
+body.app #account>.sh .ac-bal{flex-wrap:wrap}
+@media (max-width:720px){body.app .app-tag{display:none!important}}

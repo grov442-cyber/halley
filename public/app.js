@@ -6,7 +6,19 @@ const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
 
 /* ---------------- helpers ---------------- */
+/* GETs asked for at the same moment share one request, and a fresh answer is reused for a few seconds:
+   a page load asks for the same things from several places and should not hit the edge rate limit */
+const INFLIGHT = new Map(), RECENT = new Map();
 async function api(path, opts = {}) {
+  const get = !opts.method || opts.method === 'GET';
+  if (!get) { RECENT.clear(); return apiRaw(path, opts); }
+  const hit = RECENT.get(path); if (hit && Date.now() - hit.at < 4000) return structuredClone(hit.j);
+  if (INFLIGHT.has(path)) return structuredClone(await INFLIGHT.get(path));
+  const pr = apiRaw(path, opts).then(j => { RECENT.set(path, { j, at: Date.now() }); return j; }).finally(() => INFLIGHT.delete(path));
+  INFLIGHT.set(path, pr);
+  return structuredClone(await pr);
+}
+async function apiRaw(path, opts) {
   const r = await fetch(path, { credentials: 'same-origin', ...opts, headers: { 'content-type': 'application/json', ...(opts.headers || {}) } });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || 'error'), { status: r.status, code: j.error });
@@ -38,6 +50,30 @@ $('#theme').addEventListener('click', () => {
 
 /* ---------------- state ---------------- */
 const S = { token: null, dir: 'above', strike: null, days: 7, odds: null, board: [], me: null };
+/* halley.live is the shell; /app is the product. Same script, two modes. */
+const APP = /^\/(app|m)(\/|$)/.test(location.pathname);
+document.body.classList.toggle('app', APP);
+const VIEWS = { home: 'Overview', mine: 'My cover', wallets: 'Wallets and signals', plan: 'Plan', positions: 'Positions', check: 'Check a trade', cover: 'Cover market' };
+const ALIAS = { account: 'home', live: 'cover', sell: 'cover', levels: 'cover', inst: 'cover', court: 'mine' };
+const ACC_VIEWS = ['home', 'mine', 'wallets', 'plan'];
+function curView() { const h = location.hash.slice(1), v = ALIAS[h] ?? h; return VIEWS[v] ? v : (S.me ? 'home' : 'positions'); }
+function route(scroll = true) {
+  if (!APP) return;
+  const v = curView(), acc = ACC_VIEWS.includes(v);
+  document.querySelectorAll('[data-view]').forEach(el => el.classList.toggle('v-on', el.dataset.view.split(' ').includes(v)));
+  document.querySelectorAll('[data-sub]').forEach(el => el.classList.toggle('s-on', el.dataset.sub.split(' ').includes(v)));
+  document.querySelectorAll('.app-nav a[data-v]').forEach(a => a.classList.toggle('on', a.dataset.v === v));
+  const an = document.querySelector('.app-nav'), on = an?.querySelector('a.on');   // phones: keep the open tab in view
+  if (an && on && an.scrollWidth > an.clientWidth) an.scrollTo({ left: on.offsetLeft - (an.clientWidth - on.offsetWidth) / 2, behavior: 'smooth' });
+  document.body.dataset.view = v;
+  const t = document.querySelector('#acTitle'); if (t) t.textContent = VIEWS[v];
+  document.querySelector('#account')?.classList.toggle('gated', acc && !S.me);
+  document.title = `${VIEWS[v]} · Halley`;
+  if (scroll) scrollTo(0, 0);
+}
+/** Go to a part of the product: inside the app it switches the view, on the site it opens the app there. */
+function goView(v, q = '') { if (APP) { if (location.hash.slice(1) === v) route(); else location.hash = v; } else location.href = `/app${q}#${v}`; }
+addEventListener('hashchange', () => route());
 const params = new URLSearchParams(location.search);
 
 /* ---------------- segmented control ---------------- */
@@ -337,12 +373,12 @@ async function connectPhantomLegacy() {
 }
 function setMe(address) {
   S.me = address;
-  $('#wallet').textContent = address ? short(address) : 'Connect wallet';
+  $('#wallet').textContent = APP ? (address ? short(address) : 'Connect wallet') : 'Open app';
   $('#wallet').classList.toggle('num', Boolean(address));
   $('#acctAddr').textContent = address || '';
-  updateOpenBtn(); if (address) refreshBal(); loadLive(); loadCourt(); loadAccount();
+  updateOpenBtn(); if (APP && address) refreshBal(); if (APP) { loadLive(); loadCourt(); loadAccount(); } route(false);
 }
-$('#wallet').addEventListener('click', ev => { ev.stopPropagation(); if (!S.me) return openModal(); $('#acctMenu').classList.toggle('hidden'); });
+$('#wallet').addEventListener('click', ev => { ev.stopPropagation(); if (!APP) return goView(S.me ? 'home' : 'home'); if (!S.me) return openModal(); $('#acctMenu').classList.toggle('hidden'); });
 document.addEventListener('click', () => $('#acctMenu').classList.add('hidden'));
 $('#copyAddr').onclick = () => { navigator.clipboard?.writeText(S.me); toast('Address copied'); };
 $('#logout').onclick = async () => { await api('/api/auth/logout', { method: 'POST', body: '{}' }).catch(() => {}); setMe(null); toast('Disconnected'); };
@@ -359,10 +395,12 @@ setInterval(() => {
 async function boot() {
   requestAnimationFrame(() => document.body.classList.add('ready'));
   drawOrbit(false);
+  route(false);
   api('/api/me').then(r => setMe(r.address)).catch(() => {});
   const h = await api('/api/health').catch(() => ({ data: false }));
   if (!h.data) { $('#banner').classList.remove('hidden'); $('#qtxt').textContent = 'Live data is being connected'; return; }
-  loadLive(); loadRecord(); loadCourt();
+  if (APP) { loadLive(); loadCourt(); } else loadRecord();
+  if (!APP) return;
   const mp = location.pathname.match(/^\/m\/([1-9A-HJ-NP-Za-km-z]{32,44})$/); if (mp) openMarketView(mp[1]);
   const want = params.get('mint');
   const board = await loadBoard();
@@ -466,7 +504,7 @@ async function loadLive() {
     document.querySelectorAll('#liveRows tr[data-pda]').forEach(r => r.addEventListener('click', () => openMarketView(r.dataset.pda)));
   } catch (e) { $('#liveRows').innerHTML = `<tr><td colspan="5" class="t3">${esc(mErr(e))}</td></tr>`; }
 }
-setInterval(() => { if (!document.hidden) loadLive(); }, 30e3);
+setInterval(() => { if (APP && !document.hidden) loadLive(); }, 30e3);
 
 /* market view */
 let MV = null;
@@ -676,7 +714,7 @@ $('#ckInsure').addEventListener('click', async () => {
   } catch (e) { toast(ckErr(e)); }
   finally { b.disabled = false; b.textContent = 'Insure'; }
 });
-runCheck();
+if (APP) runCheck();
 
 /* ================= court: luck or skill on Halley bets (engine /v1/court/bets) ================= */
 let courtTab = 'mine';
@@ -808,8 +846,8 @@ async function loadSell() {
     document.querySelectorAll('#sellRows tr[data-pda]').forEach(t => t.addEventListener('click', () => openMarketView(t.dataset.pda)));
   } catch (e) { $('#sellRows').innerHTML = `<tr><td colspan="6" class="t3">${esc(mErr(e))}</td></tr>`; }
 }
-loadSell();
-setInterval(() => { if (!document.hidden) loadSell(); }, 60e3);
+if (APP) loadSell();
+setInterval(() => { if (APP && !document.hidden) loadSell(); }, 60e3);
 
 
 /* The hero object: a fan of possible weeks. Each line is one simulated 7-day price path from the mark;
@@ -878,7 +916,7 @@ const FAN = (() => {
   return { set(c) { cfg = c; calibrate(); hit = 0; total = 0; paths = []; if (reduce) still(); } };
 })();
 /* ================= hero: a real position from this week's top Jupiter traders, priced live ================= */
-$('#heroForm').addEventListener('submit', ev => { ev.preventDefault(); const v = $('#heroAddr').value.trim(); if (!v) return $('#heroAddr').focus(); loadPositions(v); $('#positions').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' }); });
+$('#heroForm').addEventListener('submit', ev => { ev.preventDefault(); const v = $('#heroAddr').value.trim(); if (!v) return $('#heroAddr').focus(); goView('positions', '?w=' + encodeURIComponent(v)); });
 (async () => {
   const col = p => p == null ? 'var(--ink-3)' : p < .05 ? 'var(--yes)' : p < .15 ? 'var(--mid)' : 'var(--no)';
   try {
@@ -972,7 +1010,7 @@ function renderQA() {
     <p class="qa-note">How it is scored. Levels at ${m.levels[24].map(v => v * 100 + '%').join(', ')} up and down for 24 hours and ${m.levels[168].map(v => v * 100 + '%').join(', ')} for 7 days. A level counts as touched if any hourly high or low from CoinGecko reaches it, the same rule policies settle on. "Better than no model" compares the Brier score with a reference that, in hindsight, always says the share of levels that got touched at that distance and term, up or down alike. Beating it is a high bar; above zero means the odds carry real information about each case. The bars around each dot are the 90% range the result could land in by chance; a verdict is given only with 15 or more checks.${back ? ' The engine itself cannot be replayed: for the coins it models it always prices from its latest data, so it is tested only live.' : ''}</p>`;
   if (!back) seg($('#qaModel'), b => { qaModel = b.dataset.d; renderQA(); });
 }
-loadQA(); setInterval(() => { if (!document.hidden) loadQA(); }, 5 * 60e3);
+if (!APP) { loadQA(); setInterval(() => { if (!document.hidden) loadQA(); }, 5 * 60e3); }
 
 /* ================= account: what a connected wallet sees ================= */
 let ACC = null, ACOV = null, PROF = null, AFEED = [], ALAST = 0;
@@ -980,7 +1018,7 @@ const THRESH = [2, 5, 10, 15, 20, 30, 50];
 const hzLbl = h => h === 4 ? '4h' : h === 24 ? '24h' : '7d';
 async function loadAccount() {
   const on = Boolean(S.me);
-  $('#account').classList.toggle('hidden', !on); $('#navAcc').classList.toggle('hidden', !on);
+  $('#navAcc').classList.toggle('hidden', !on || APP); $('#account').classList.toggle('gated', !on && ACC_VIEWS.includes(curView()));
   if (!on) { ACC = ACOV = PROF = null; AFEED = []; ALAST = 0; return; }
   $('#acAddr').textContent = S.me;
   try {
@@ -1003,7 +1041,7 @@ function renderAccount() {
     <tr data-pda="${r.pda}"><td class="q">${esc(r.question)}<small>${sideName(r)} · ${r.units.toFixed(2)} units${r.crowd != null ? ` · crowd ${p1(r.crowd)}, Halley ${p1(r.fair)}` : ''}</small></td>
       <td class="r num">${r.spent.toFixed(2)}</td><td class="r num">${r.value.toFixed(2)}</td>
       <td class="r num ${r.pnl > .005 ? 'pnl-p' : r.pnl < -.005 ? 'pnl-n' : ''}">${r.pnl > 0 ? '+' : ''}${r.pnl.toFixed(2)}</td><td class="r">${stat(r)}</td></tr>`).join('')}</tbody></table>`
-    : `<div class="ac-empty">No cover yet. Insure a position from <a href="#positions">Positions</a>, or join a live policy below: buy YES to be paid if the level is touched, buy NO to earn the premium if it holds.</div><div class="ac-open" id="acOpen"></div>`;
+    : `<div class="ac-empty">No cover yet. Insure a position from <a href="#positions">Positions</a> or a trade from <a href="#check">Check a trade</a>, or join a live policy below: buy YES to be paid if the level is touched, buy NO to earn the premium if it holds.</div><div class="ac-open" id="acOpen"></div>`;
   if (!rows.length) acOpenPolicies();
   document.querySelectorAll('#acCover tr[data-pda]').forEach(tr => tr.addEventListener('click', () => openMarketView(tr.dataset.pda)));
   // watched wallets
@@ -1011,7 +1049,7 @@ function renderAccount() {
   $('#acWatch').innerHTML = ACC.watches.map(w => `<div class="w"><span class="a">${esc(short(w.address))}</span><span class="i">${w.positions ? `${w.positions} open${w.worst ? ` · highest ${hzLbl(ACC.settings.horizon)} ${p1(w.worst.t)}, ${esc(w.worst.name)}` : ''}` : 'no open positions'}</span>
     <button data-open="${esc(w.address)}">Open</button><button data-rm="${esc(w.address)}">Remove</button></div>`).join('')
     || `<div class="w"><span class="i">Add a wallet and Halley checks its positions for you${S.me ? `. <button class="lnk" data-add="${S.me}">Watch this wallet</button>` : ''}</span></div>`;
-  $$('#acWatch [data-open]').forEach(x => x.onclick = () => { loadPositions(x.dataset.open); $('#positions').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' }); });
+  $$('#acWatch [data-open]').forEach(x => x.onclick = () => { loadPositions(x.dataset.open); goView('positions'); });
   $$('#acWatch [data-rm]').forEach(x => x.onclick = async () => { ACC = await api('/api/account/unwatch', { method: 'POST', body: JSON.stringify({ address: x.dataset.rm }) }); renderAccount(); });
   $$('#acWatch [data-add]').forEach(x => x.onclick = () => watchAddr(x.dataset.add));
   // settings
@@ -1062,10 +1100,10 @@ function renderSetup(rows) {
   const usdc = ACOV?.balance?.usdc ?? 0;
   const steps = [
     { done: usdc > 0, t: 'Test funds', d: 'mUSDC to buy or sell cover', a: 'Get test mUSDC', go: () => $('#acFunds').click() },
-    { done: ACC.watches.length > 0, t: 'Watch a wallet', d: 'Halley checks its positions for you', a: 'Add one', go: () => $('#acAddIn').focus() },
-    { done: !!ACC.settings.alerts, t: 'Alerts on', d: 'when the chance of liquidation crosses your levels', a: 'Turn on', go: () => { $('#stOn').click(); } },
-    { done: !!ACC.telegram?.linked, t: 'Telegram', d: 'alerts in the chat, the app on your phone', a: 'Connect', go: () => $('#tgLink')?.click() },
-    { done: rows.length > 0, t: 'First cover', d: 'insure a position or join a live policy', a: 'See policies', go: () => $('#live').scrollIntoView({ behavior: 'smooth' }) },
+    { done: ACC.watches.length > 0, t: 'Watch a wallet', d: 'Halley checks its positions for you', a: 'Add one', go: () => { goView('wallets'); setTimeout(() => $('#acAddIn').focus(), 50); } },
+    { done: !!ACC.settings.alerts, t: 'Alerts on', d: 'when the chance of liquidation crosses your levels', a: 'Turn on', go: () => { goView('wallets'); $('#stOn').click(); } },
+    { done: !!ACC.telegram?.linked, t: 'Telegram', d: 'alerts in the chat, the app on your phone', a: 'Connect', go: () => { goView('wallets'); $('#tgLink')?.click(); } },
+    { done: rows.length > 0, t: 'First cover', d: 'insure a position or join a live policy', a: 'See policies', go: () => goView('cover') },
   ];
   const n = steps.filter(x => x.done).length;
   el.classList.toggle('hidden', n === steps.length);
@@ -1099,7 +1137,8 @@ async function watchAddr(a) {
 $('#acAdd').addEventListener('submit', ev => { ev.preventDefault(); const v = $('#acAddIn').value.trim(); if (v) { watchAddr(v); $('#acAddIn').value = ''; } });
 $('#stOn').addEventListener('change', ev => ACC && api('/api/account/settings', { method: 'POST', body: JSON.stringify({ settings: { ...ACC.settings, alerts: ev.target.checked } }) }).then(r => { ACC = r; renderAccount(); }));
 $('#acFunds').onclick = async () => { try { await api('/api/faucet', { method: 'POST', body: '{}' }); toast('Test funds on the way'); setTimeout(async () => { ACOV = await api('/api/account/cover'); renderAccount(); refreshBal(); }, 5000); } catch (e) { toast(mErr(e)); } };
-$('#toAcc').onclick = () => $('#account').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' });
+$('#toAcc').onclick = () => goView('home');
+$('#acGateGo').onclick = () => openModal();
 
 /* phones: tables become stacked rows, each cell keeps its column name */
 (() => {
@@ -1126,7 +1165,7 @@ function waitTgLink() {
 }
 if (new URLSearchParams(location.search).has('linked')) {
   history.replaceState(null, '', location.pathname + location.hash);
-  setTimeout(() => loadAccount().then(() => { if (ACC?.telegram?.linked) toast('Telegram linked. Alerts will arrive in the chat.'); $('#account')?.scrollIntoView(); }).catch(() => {}), 600);
+  setTimeout(() => loadAccount().then(() => { if (ACC?.telegram?.linked) toast('Telegram linked. Alerts will arrive in the chat.'); goView('wallets'); }).catch(() => {}), 600);
 }
 
 /* the phone in the Telegram section runs the real mini app; it follows the site theme */
@@ -1197,7 +1236,7 @@ function renderProfile() {
       ${cell('Net result', sgn(P.total.result), `mUSDC${P.total.claimable > .005 ? ` · ${mu(P.total.claimable)} to claim` : ''}`, P.total.result > .005 ? 'pnl-p' : P.total.result < -.005 ? 'pnl-n' : '')}
       ${cell('Insured', I.n, I.n ? `paid ${mu(I.paid)} · back ${mu(I.back)}` : 'no cover bought yet')}
       ${cell('Underwrote', U.n, U.n ? `result ${sgn(U.result)} · ${U.won} of ${U.settled} kept` : 'no cover sold yet')}
-      ${cell('Traded', mu(A.volume), `${A.trades} trades · ${mu(A.feesPaid)} fees`)}
+      ${cell('Traded', mu(A.volume), `${A.trades} trade${A.trades === 1 ? '' : 's'} · ${mu(A.feesPaid)} fees`)}
     </div>`;
   // the signed-in wallet's own perps, if it has any
   const pp = $('#acPerps'), ps = P.perps?.positions ?? [];
@@ -1216,6 +1255,11 @@ function renderProfile() {
     <ul class="pl-f">${feat.map(([a, b]) => `<li><svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></svg><span>${a}</span><small>${b}</small></li>`).join('')}</ul>
     <div class="pl-cta"><button class="btn ${pro ? 'btn-2' : 'btn-acc'}" id="plGo">${pro ? `Extend 30 days · ${P.plan.price} mUSDC` : `Go Pro · ${P.plan.price} mUSDC a month`}</button>
     <small class="t3">Paid from this wallet to the Halley treasury, one signature.</small></div>`;
+  const pays = P.payments ?? [];
+  $('#acPays').innerHTML = `<div class="ac-h"><h3>Payments</h3><span class="t3 small">from this wallet to the treasury</span></div>${pays.length
+    ? `<table><thead><tr><th>Date</th><th>For</th><th class="r">Amount</th><th class="r">Transaction</th></tr></thead><tbody>${pays.map(x => `<tr><td class="num">${new Date(x.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</td><td>Pro, 30 days${x.until ? ` · to ${new Date(x.until).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''}</td><td class="r num">${mu(x.amount)} mUSDC</td><td class="r"><a class="lnk" href="https://solscan.io/tx/${esc(x.tx)}?cluster=devnet" target="_blank" rel="noopener">${esc(short(x.tx))}</a></td></tr>`).join('')}</tbody></table>`
+    : '<div class="ac-empty">No payments yet. Free needs none; Pro is paid here, one signature, in mUSDC.</div>'}
+    <div class="pl-cmp"><div><b>Free</b><span>5 watched wallets</span><span>checks every 5 minutes</span><span>alerts on the site and in Telegram</span></div><div class="pro"><b>Pro · ${P.plan.price} mUSDC / 30 days</b><span>25 watched wallets</span><span>checks every minute</span><span>everything in Free</span></div></div>`;
   $('#plGo').onclick = async ev => {
     const b = ev.currentTarget, was = b.textContent; b.disabled = true; b.textContent = 'Waiting for your signature…';
     try {
