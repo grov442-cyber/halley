@@ -112,6 +112,9 @@ credited "Data by CoinGecko" where shown.
   guest wallet is made in the browser (Ed25519 via WebCrypto, devnet only) and funded with test mUSDC.
 - **One signature per trade.** The server builds the transaction, the wallet signs, the server relays only the exact
   message it built; a changed transaction is refused. New wallets with no devnet SOL get the fee sponsored.
+- **Liquidity comes back.** pm-AMM pays a market's liquidity out to its provider as YES and NO tokens as it decays
+  to the close. After Halley resolves a market, a background job claims those residuals and redeems them (the
+  winning side pays 1 USDC each), so the money seeded into every policy returns to the market maker's stock.
 - **Pacifica** (perps on Solana, testnet): open a position from the trade check, cut it to the safe size, add
   margin or close it, without leaving Halley. See "Act on Pacifica" below.
 - **Blinks** (Solana Actions): every policy and market is a Blink, so cover can be bought or sold from X, Telegram

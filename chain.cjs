@@ -5,7 +5,7 @@
 const { Connection, Keypair, PublicKey, Transaction, ComputeBudgetProgram, LAMPORTS_PER_SOL } = require("@solana/web3.js");
 const { AnchorProvider, Wallet } = require("@anchor-lang/core");
 const { getAssociatedTokenAddressSync, createAssociatedTokenAccountIdempotentInstruction, createTransferCheckedInstruction } = require("@solana/spl-token");
-const { PmAmmClient } = require("@pm-amm/sdk");
+const { PmAmmClient, deriveLpPosition } = require("@pm-amm/sdk");
 const { capitalPhi, phi, i80f48ToNumber } = require("@pm-amm/sdk/math");
 
 const PROGRAM_ID = new PublicKey("GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y");
@@ -184,6 +184,28 @@ async function buildPayment(user, amount, opts = {}) {
     message: tx.serializeMessage().toString("base64"), summary: { action: "pay", amount, sponsored: sponsor } };
 }
 
+/* ---------- reclaim: after a market is resolved, Halley takes its liquidity back into the maker's stock ----------
+   pm-AMM pays the liquidity out to the LP as YES and NO tokens while the market runs (it decays to the close), and the
+   rest stays in the LP shares. Halley withdraws the shares (or claims the residuals), then claims: the winning side
+   pays 1 USDC each, the losing side is burned. */
+async function reclaimMarket(pda) {
+  const c = signer(), kp = keypair(), market = pk(pda);
+  const m = await c.fetchMarket(market);
+  if (!m) return { done: true, got: 0, note: "gone" };
+  if (!m.resolved) return { done: false, note: "not_resolved" };
+  const before = await tokenBalance(kp.publicKey, USDC_MINT), notes = [];
+  const lpPda = deriveLpPosition(PROGRAM_ID, market, kp.publicKey);
+  const lp = await ro().program.account.lpPosition.fetchNullable(lpPda).catch(() => null);
+  if (lp && !lp.shares.isZero()) {
+    try { await c.send.withdrawLiquidity(market, lp.shares); notes.push("withdrew"); }
+    catch (e) { notes.push("withdraw: " + String(e?.message).split("\n")[0].slice(0, 80)); try { await c.send.claimLpResiduals(market); notes.push("residuals"); } catch {} }
+  } else if (lp) { try { await c.send.claimLpResiduals(market); notes.push("residuals"); } catch {} }
+  const [yes, no] = await Promise.all([tokenBalance(kp.publicKey, c.yesMint(market)), tokenBalance(kp.publicKey, c.noMint(market))]);
+  if (yes > 0 || no > 0) { await c.send.claimWinnings(market); notes.push(`claimed ${yes.toFixed(2)} yes / ${no.toFixed(2)} no`); }
+  const after = await tokenBalance(kp.publicKey, USDC_MINT);
+  return { done: true, got: Math.max(0, after - before), note: notes.join("; ") || "nothing left" };
+}
+
 /* ---------- Pacifica testnet funding: test USDC minted by Pacifica's own devnet program, then deposited ----------
    Pacifica's testnet runs its program on Solana devnet with a test USDC mint anyone may mint from (a capped amount per
    wallet). Halley pays the network fee and the rent of the two new accounts, the user signs both steps. */
@@ -257,5 +279,5 @@ async function wallet(user, pdas = []) {
   return { address: user, sol: lamports / LAMPORTS_PER_SOL, usdc, positions };
 }
 
-module.exports = { grantUsdc, buildPacificaFund, PAC_USDC: PAC_USDC.toBase58(), PROGRAM_ID: PROGRAM_ID.toBase58(), USDC_MINT: USDC_MINT.toBase58(), builderStatus, topUpBuilder, faucet, treasury, buildPayment,
+module.exports = { reclaimMarket, grantUsdc, buildPacificaFund, PAC_USDC: PAC_USDC.toBase58(), PROGRAM_ID: PROGRAM_ID.toBase58(), USDC_MINT: USDC_MINT.toBase58(), builderStatus, topUpBuilder, faucet, treasury, buildPayment,
   createMarket, readMarkets, resolveMarket, buildTrade, submit, messageOf, wallet };

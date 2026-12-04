@@ -42,6 +42,10 @@ export async function migrate() {
   await q(`alter table markets add column if not exists kind text not null default 'close'`);
   await q(`alter table markets add column if not exists position jsonb`);
   await q(`alter table markets add column if not exists settle_proof jsonb`);
+  // liquidity Halley took back into the maker's stock after the market resolved
+  await q(`alter table markets add column if not exists reclaimed_at timestamptz`);
+  await q(`alter table markets add column if not exists reclaimed double precision`);
+  await q(`alter table markets add column if not exists reclaim_tries int not null default 0`);
   await q(`create index if not exists markets_open on markets (end_at) where settled_at is null`);
   await q(`create table if not exists trades (
     id serial primary key,

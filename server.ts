@@ -1856,4 +1856,23 @@ setTimeout(() => forwardRound().catch(() => {}), 90e3);
 setInterval(() => forwardRound().catch(e => console.error("qa fwd", e?.message)), 5 * 60e3);
 setInterval(() => resolveChecks().catch(e => console.error("qa resolve", e?.message)), 10 * 60e3);
 setTimeout(() => chain.topUpBuilder().catch(() => {}), 5e3);
-setInterval(() => chain.topUpBuilder().catch(e => console.error("topup", e?.message)), 600e3);   // keep the maker wallet funded
+setInterval(() => chain.topUpBuilder().catch(e => console.error("topup", e?.message)), 600e3);
+/* reclaim: liquidity of resolved markets goes back into the maker's stock, a few markets a minute */
+let reclaiming = false;
+async function reclaimDue() {
+  if (reclaiming || !pool) return; reclaiming = true;
+  try {
+    const due = await q(`select pda from markets where settle_tx is not null and reclaimed_at is null and reclaim_tries < 3 and settled_at < now() - interval '1 minute' order by settled_at limit 4`);
+    for (const { pda } of due) {
+      try {
+        const r = await chain.reclaimMarket(pda);
+        if (r.done) await q(`update markets set reclaimed_at = now(), reclaimed = $2 where pda = $1`, [pda, r.got]);
+        if (r.got > 0) console.log("reclaimed", pda.slice(0, 6), r.got.toFixed(2), r.note);
+      } catch (e: any) {
+        await q(`update markets set reclaim_tries = reclaim_tries + 1 where pda = $1`, [pda]).catch(() => {});   // three tries, then it stops blocking the queue
+        console.error("reclaim", pda.slice(0, 6), String(e?.message).split("\n")[0].slice(0, 120));
+      }
+    }
+  } finally { reclaiming = false; }
+}
+setInterval(() => reclaimDue().catch(e => console.error("reclaim", e?.message)), 60e3);   // keep the maker wallet funded
