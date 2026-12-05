@@ -924,3 +924,27 @@ body.app #account>.sh .ac-bal{flex-wrap:wrap}
 /* language switch */
 .lang-btn{height:30px;min-width:38px;padding:0 9px;border-radius:15px;background:var(--well);box-shadow:var(--well-sh);color:var(--ink-2);font:500 12px/1 var(--mono);letter-spacing:.06em;cursor:pointer;transition:color var(--t1) var(--ease)}
 .lang-btn:hover{color:var(--ink)}
+/* text-length tolerant layout (uk and other languages) */
+.ck-ins{display:flex;flex-wrap:wrap;align-items:center}
+.ck-ins>div:first-child{flex:1 1 100%;min-width:0}
+.ck-ins>.amt{flex:0 1 210px;min-width:160px}
+.ck-ins>.btn{flex:none}
+.ck-ins>small,.ck-ins>.ck-opt,.ck-ins>.ck-odds{flex:1 1 100%}
+.facts div{height:auto;min-height:36px;gap:16px;padding:6px 0}
+.facts span{min-width:0}
+.facts span:last-child{text-align:right;overflow-wrap:anywhere}
+.ac-kpis small{white-space:normal;overflow:visible}
+body.app .tbl td:first-child{white-space:normal;min-width:220px;padding-top:8px;padding-bottom:8px;line-height:19px}
+body.app .tbl th{white-space:normal;line-height:16px}
+body.app .tbl table{min-width:0}
+.ck-out,.fu-out{grid-template-columns:minmax(0,1fr)}
+.ck-liq>div,.fu-big>div{min-width:0}
+@media (max-width:640px){.ck-liq{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.ck-ins>.amt,.ck-ins>.btn{flex:1 1 100%}}
+.btn{max-width:100%;white-space:normal;text-align:center;height:auto;min-height:40px;line-height:18px}
+.btn-lg{min-height:48px}
+.ac-steps li{flex-wrap:wrap}
+.ac-steps .tx{flex:1 1 180px}
+.ac-steps .btn{height:auto;min-height:32px;margin-left:auto}
+.facts span:first-child{flex-shrink:0;max-width:50%}
+.facts div{line-height:20px}
+@media (max-width:480px){header .wrap{column-gap:10px}#wallet{padding:0 12px}}

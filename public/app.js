@@ -388,8 +388,8 @@ async function connectPhantomLegacy() {
 }
 function setMe(address) {
   S.me = address;
-  $('#wallet').textContent = APP ? (address ? short(address) : 'Connect wallet') : 'Open app';
-  $('#wallet').classList.toggle('num', Boolean(address));
+  $('#wallet').textContent = APP ? (address ? short(address) : (innerWidth < 480 ? 'Connect' : 'Connect wallet')) : 'Open app';
+  $('#wallet').classList.toggle('num', Boolean(APP && address));
   $('#acctAddr').textContent = address || '';
   $('#posMine')?.classList.toggle('hidden', !address);
   if (APP && address) pacLoad().then(() => { if (CK.res) openLine(); const v = curView(); if (v === 'funding') { fuRender(); fuList(); } if (v === 'trade') trLoad(); if (v === 'hyperliquid') hlLoad(); }); else PAC = null;
