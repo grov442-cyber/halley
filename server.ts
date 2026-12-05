@@ -1172,6 +1172,8 @@ async function hlDecision(pos: any, m: any, available: number) {
   if (pos.marginType === "isolated" && usd > 0 && available >= usd) return { act: "margin" as const, usd, cut, safe: plan.safeLeverage, card };
   return { act: "cut" as const, usd, cut, safe: plan.safeLeverage, card };
 }
+/** The Hyperliquid guard on or off (a module-level function: inside api() the name q is the URL's parameters). */
+async function hlSetGuard(wallet: string, on: boolean) { await q(`update agents set guard = $2 where wallet = $1 and venue = 'hyperliquid'`, [wallet, on]); }
 async function hlGuardApply(wallet: string, ag: any, pos: any, m: any, available: number) {
   const d = await hlDecision(pos, m, available);
   if (d.act === "hold") return null;
@@ -1693,6 +1695,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
   const ip = String(req.headers["cf-connecting-ip"] ?? req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "").split(",")[0].trim();
   if (limited(ip)) return send(res, 429, { error: "too_many_requests" });
   const q = url.searchParams;
+  if (req.headers.cookie?.includes("hl_lang=")) { let tid: number | null = null; try { if (req.headers["x-tg-init"]) tid = Number(tgUser(req).id); } catch {} noteLang(req, sessionOf(req), tid); }
   switch (url.pathname) {
     case "/api/health": return send(res, 200, { ok: true, data: Boolean(CG_KEY), model: ENGINE.url && ENGINE.key ? "engine" : "open", engine: await engineStatus(), coins: await universe().then(u => u.size).catch(() => null), time: new Date().toISOString() });
     case "/api/auth/nonce": {
@@ -1777,7 +1780,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
     case "/api/hl/prepare": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await hlPrepare(me, await body(req))); }
     case "/api/hl/submit": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await hlSubmit(me, await body(req))); }
     case "/api/hl/guard": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed");
-      const b = await body(req); await q(`update agents set guard = $2 where wallet = $1 and venue = 'hyperliquid'`, [me, b.on === true]); return send(res, 200, { ok: true }); }
+      const b = await body(req); await hlSetGuard(me, b.on === true); return send(res, 200, { ok: true }); }
     case "/api/pacifica/submit": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await pacSubmit(me, await body(req))); }
     case "/api/trade": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await prepareTrade(me, await body(req))); }
     case "/api/submit": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await submitTrade(me, await body(req))); }
@@ -1848,7 +1851,54 @@ function langOf(req: IncomingMessage, url: URL): Lang {
   return /^uk\b/i.test(String(req.headers["accept-language"] ?? "")) ? "uk" : "en";
 }
 /** A sentence in the reader's language (server-side texts: page title, description, Telegram). */
-const tl = (lang: string, en: string) => (lang !== "en" && I18N[lang]?.[en]) || en;
+/** Server texts in the reader's language (page title, Telegram alerts and buttons), line by line, from the same
+    dictionary as the pages: exact sentences, then patterns with {0} runs (translated in turn) and {0:один|кілька|багато}. */
+type I18nPat = { re: RegExp; order: number[]; to: string; lit: number };
+const I18P: Record<string, I18nPat[]> = {};
+for (const [l, d] of Object.entries(I18N)) {
+  // a key with <b> also serves the same sentence without it (the account feed keeps alerts as plain text)
+  for (const [k, v] of Object.entries(d)) if (/<\/?b>/.test(k)) { const pk = k.replace(/<\/?b>/g, ""); if (!(pk in d)) d[pk] = v.replace(/<\/?b>/g, ""); }
+  const pats: I18nPat[] = [];
+  for (const [k, v] of Object.entries(d)) {
+    if (!/\{\d+\}/.test(k)) continue;
+    const order: number[] = [];
+    const src = "^" + k.split(/(\{\d+\})/).map(part => { const m = /^\{(\d+)\}$/.exec(part); if (m) { order.push(+m[1]); return "(.+?)"; } return part.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&"); }).join("") + "$";
+    pats.push({ re: new RegExp(src), order, to: v, lit: k.replace(/\{\d+\}/g, "").length });
+  }
+  I18P[l] = pats.sort((a, b) => b.lit - a.lit);
+}
+const MON3 = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split(" ");
+function plural(v: string, f: string[]) {
+  const n = Math.abs(parseFloat(String(v).replace(/[^\d.-]/g, "")));
+  if (!Number.isFinite(n) || f.length < 3) return f[f.length - 1] ?? "";
+  if (n % 1) return f[1];
+  const a = n % 10, b = n % 100;
+  return a === 1 && b !== 11 ? f[0] : a >= 2 && a <= 4 && (b < 12 || b > 14) ? f[1] : f[2];
+}
+function trLine(lang: string, s: string, depth = 0): string | null {
+  const d = I18N[lang]; if (!d || !/[A-Za-z]/.test(s)) return null;
+  const n = s.trim(); if (!n) return null;
+  if (d[n] != null) return d[n];
+  const mon = (d.__months ?? "").split("|");
+  if (mon.length === 12 && /^\d{1,2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)( \d{4})?(,? \d{2}:\d{2})?$/.test(n)) return n.replace(/ ([A-Z][a-z]{2})\b/, (_x, M) => " " + mon[MON3.indexOf(M)]);
+  for (const p of I18P[lang] ?? []) {
+    const m = p.re.exec(n); if (!m) continue;
+    const vals: Record<number, string> = {};
+    p.order.forEach((idx, j) => { const v = m[j + 1], t = depth < 3 ? trLine(lang, v, depth + 1) : null; vals[idx] = t ?? v; });
+    return p.to.replace(/\{(\d+):([^}]*)\}/g, (_x, i, f) => plural(m[p.order.indexOf(+i) + 1], f.split("|"))).replace(/\{(\d+)\}/g, (_x, i) => vals[+i] ?? "");
+  }
+  return null;
+}
+const tl = (lang: string | null | undefined, en: string) => !lang || lang === "en" || !I18N[lang] ? en : en.split("\n").map(line => trLine(lang, line) ?? line).join("\n");
+const langCode = (code?: string | null) => /^uk/i.test(String(code ?? "")) ? "uk" : "en";
+/** The language each reader chose on the site or in the mini app (the hl_lang cookie), kept for their alerts. */
+const langNoted = new Map<string, string>();
+function noteLang(req: IncomingMessage, owner?: string | null, tgId?: number | null) {
+  const c = cookies(req).hl_lang;
+  if (!pool || !c || !(LANGS as readonly string[]).includes(c)) return;
+  if (owner && langNoted.get(owner) !== c) { langNoted.set(owner, c); q(`update accounts set lang = $2 where address = $1`, [owner, c]).catch(() => {}); }
+  if (tgId && langNoted.get("tg:" + tgId) !== c) { langNoted.set("tg:" + tgId, c); q(`update tg_users set lang = $2 where user_id = $1`, [tgId, c]).catch(() => {}); }
+}
 
 async function serveStatic(res: ServerResponse, path: string, lang: Lang = "en", setLang = false) {
   let p = normalize(decodeURIComponent(path)).replace(/^(\.\.[/\\])+/, "");
@@ -1929,8 +1979,8 @@ async function tg(method: string, body: any = {}, timeoutMs = 15e3) {
   return j.result;
 }
 const openBtn = (text: string, w?: string) => ({ inline_keyboard: [[{ text, web_app: { url: APP_URL(w) } }]] });
-const say = (chat: number | string, text: string, w?: string) => tg("sendMessage", { chat_id: chat, text, parse_mode: "HTML",
-  disable_web_page_preview: true, reply_markup: openBtn(w ? "Open wallet in Halley" : "Open Halley", w) });
+const say = (chat: number | string, text: string, w?: string, lang?: string | null) => tg("sendMessage", { chat_id: chat, text: tl(lang, text), parse_mode: "HTML",
+  disable_web_page_preview: true, reply_markup: openBtn(tl(lang, w ? "Open wallet in Halley" : "Open Halley"), w) });
 const hx = (s: string) => String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" } as any)[c]);
 const px = (v: number) => !Number.isFinite(v) ? "—" : v >= 1000 ? "$" + Math.round(v).toLocaleString("en") : v >= 1 ? "$" + v.toFixed(2) : "$" + v.toPrecision(3);
 const usd0 = (v: number) => "$" + Math.round(v).toLocaleString("en");
@@ -2036,21 +2086,27 @@ async function tgApi(req: IncomingMessage, path: string) {
 const GREETING = (name?: string) => `Hi${name ? " " + hx(name) : ""}, this is <b>Halley</b>.
 
 Halley reads your perp positions on Jupiter Perps and Hyperliquid, prices the chance of liquidation, and insures it in one tap on Solana. Signals arrive here, set up the way you choose in the app.`;
+const GREETING_UK = (name?: string) => `Привіт${name ? ", " + hx(name) : ""}! Це <b>Halley</b>.
+
+Halley читає твої перп-позиції на Jupiter Perps і Hyperliquid, рахує шанс ліквідації й страхує її в один тап на Solana. Сигнали приходять сюди, так, як ти налаштуєш у застосунку.`;
 async function onMessage(m: any) {
   const chat = m.chat?.id; if (!chat || m.chat?.type !== "private") return;
+  const [tu] = pool ? await q(`insert into tg_users (user_id, lang) values ($1,$2) on conflict (user_id) do update set seen_at = now(), lang = coalesce(tg_users.lang, excluded.lang) returning lang`, [chat, langCode(m.from?.language_code)]).catch(() => [null]) : [null];
+  const L = tu?.lang ?? langCode(m.from?.language_code);
   const [cmd, arg = ""] = String(m.text ?? "").trim().split(/\s+/, 2);
   if (cmd === "/start" && arg.startsWith("link_")) {
     const owner = await linkTelegram(arg.slice(5), chat).catch(() => false);
-    await tg("sendMessage", { chat_id: chat, parse_mode: "HTML", disable_web_page_preview: true, text: owner
+    if (owner) await q(`update accounts set lang = coalesce(lang, $2) where address = $1`, [owner, L]).catch(() => {});
+    await tg("sendMessage", { chat_id: chat, parse_mode: "HTML", disable_web_page_preview: true, text: tl(L, owner
       ? `Linked to wallet <b>${hx(shortA(String(owner)))}</b>. Alerts from your Halley account will arrive here, and the wallets you watch on the site are now in the app. You can change or turn off alerts in either place.`
-      : "This link has expired. Open your account on halley.live and press Connect Telegram again.",
+      : "This link has expired. Open your account on halley.live and press Connect Telegram again."),
       reply_markup: owner
-        ? { inline_keyboard: [[{ text: "Open Halley", web_app: { url: APP_URL() } }], [{ text: "Open my Halley account", url: `${SITE()}/app?linked=1#wallets` }]] }
-        : { inline_keyboard: [[{ text: "Open my Halley account", url: `${SITE()}/app#wallets` }]] } }).catch(e => console.error("tg", e?.message));
+        ? { inline_keyboard: [[{ text: tl(L, "Open Halley"), web_app: { url: APP_URL() } }], [{ text: tl(L, "Open my Halley account"), url: `${SITE()}/app?linked=1#wallets` }]] }
+        : { inline_keyboard: [[{ text: tl(L, "Open my Halley account"), url: `${SITE()}/app#wallets` }]] } }).catch(e => console.error("tg", e?.message));
     return;
   }
   const w = cmd === "/start" && (venues.EVM.test(arg) || venues.SOL.test(arg)) ? arg : undefined;
-  await tg("sendMessage", { chat_id: chat, text: GREETING(m.from?.first_name), parse_mode: "HTML", reply_markup: openBtn(w ? "Open this wallet in Halley" : "Open Halley", w) })
+  await tg("sendMessage", { chat_id: chat, text: L === "en" ? GREETING(m.from?.first_name) : GREETING_UK(m.from?.first_name), parse_mode: "HTML", reply_markup: openBtn(tl(L, w ? "Open this wallet in Halley" : "Open Halley"), w) })
     .catch(e => console.error("tg", e?.message));
 }
 async function pollTelegram() {
@@ -2066,7 +2122,7 @@ let watching = false;
 async function watchTick() {
   if (watching || !pool || !TG) return; watching = true;
   try {
-    const rows = await q(`select w.*, u.settings from watches w left join tg_users u on u.user_id = w.chat_id
+    const rows = await q(`select w.*, u.settings, u.lang from watches w left join tg_users u on u.user_id = w.chat_id
       where w.checked_at is null or w.checked_at < now() - make_interval(mins => coalesce((u.settings->>'everyMin')::int, 10)) - interval '30 seconds'
       order by w.checked_at nulls first limit 40`);
     for (const w of rows) {
@@ -2081,11 +2137,11 @@ async function watchTick() {
         if (!was) { if (s.openClose) msgs.push(`<b>New position</b>\n${posLine(p, s.horizon)}${planLine(p)}`); continue; }
         if (now[key].past && !was.past) { msgs.push(`<b>At or past liquidation</b>\n${posLine(p, s.horizon)}`); continue; }
         const lv = levelOf(t, s.thresholds), lw = levelOf(tOf(was), s.thresholds);
-        if (lv > lw) msgs.push(`<b>Risk up</b>: chance of liquidation in ${hzName(s.horizon)} ${pc(tOf(was))} → <b>${pc(t)}</b>\n${posLine(p, s.horizon)}${planLine(p)}`);
+        if (lv > lw) msgs.push(`<b>Risk up</b>: chance of liquidation in ${hzName(s.horizon)}: ${pc(tOf(was))} → <b>${pc(t)}</b>\n${posLine(p, s.horizon)}${planLine(p)}`);
         else if (s.riskDown && lv === 0 && lw > 0) msgs.push(`<b>Risk down</b> under ${s.thresholds[0]}%\n${posLine(p, s.horizon)}`);
       }
       if (s.openClose) for (const key of Object.keys(prev)) if (!now[key]) msgs.push(`<b>Closed or liquidated</b>: ${hx(prev[key].name)}`);
-      if (msgs.length) await say(w.chat_id, `${hx(shortA(w.address))}\n\n${msgs.join("\n\n")}`, w.address).catch(e => console.error("tg alert", e?.message));
+      if (msgs.length) await say(w.chat_id, `${hx(shortA(w.address))}\n\n${msgs.join("\n\n")}`, w.address, w.lang).catch(e => console.error("tg alert", e?.message));
       await q(`update watches set checked_at = now(), state = $2 where id = $1`, [w.id, JSON.stringify(now)]);
     }
   } finally { watching = false; }
@@ -2096,6 +2152,8 @@ if (TG) {
   tg("setChatMenuButton", { menu_button: { type: "web_app", text: "Open", web_app: { url: APP_URL() } } }).catch(e => console.error("tg menu", e?.message));
   tg("setMyShortDescription", { short_description: "Liquidation risk of your perps, priced and insured on Solana." }).catch(() => {});
   tg("setMyDescription", { description: "Halley reads your positions on Jupiter Perps and Hyperliquid, gives each one an honest chance of liquidation, and insures it in one tap as a market on Solana (devnet, test funds). Signals arrive here. Not investment advice." }).catch(() => {});
+  tg("setMyShortDescription", { language_code: "uk", short_description: "Ризик ліквідації твоїх перпів: у цифрах і з покриттям на Solana." }).catch(() => {});
+  tg("setMyDescription", { language_code: "uk", description: "Halley читає твої позиції на Jupiter Perps і Hyperliquid, дає кожній чесний шанс ліквідації й страхує її в один тап як ринок на Solana (девнет, тестові кошти). Сигнали приходять сюди. Не інвестиційна порада." }).catch(() => {});
   setInterval(() => watchTick().catch(e => console.error("watch", e?.message)), 60e3);
 }
 
@@ -2340,10 +2398,11 @@ const plain = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<
 /** One alert: into the feed always; to Telegram when the wallet linked it and kept Telegram on. `buttons` act from the alert. */
 async function alertOwner(owner: string, kind: string, html: string, address?: string, buttons?: any[]) {
   await q(`insert into alerts (owner, kind, address, text) values ($1,$2,$3,$4)`, [owner, kind, address ?? null, plain(html).slice(0, 2000)]);
-  const [a] = await q(`select tg_user, settings from accounts where address = $1`, [owner]);
+  const [a] = await q(`select a.tg_user, a.settings, coalesce(a.lang, u.lang) lang from accounts a left join tg_users u on u.user_id = a.tg_user where a.address = $1`, [owner]);
   if (TG && a?.tg_user && (a.settings?.telegram ?? true)) {
-    const rows = [...(buttons?.length ? [buttons] : []), [{ text: address ? "Open wallet in Halley" : "Open Halley", web_app: { url: APP_URL(address) } }]];
-    await tg("sendMessage", { chat_id: a.tg_user, text: html, parse_mode: "HTML", disable_web_page_preview: true, reply_markup: { inline_keyboard: rows } })
+    const L = a.lang, bt = (b: any) => ({ ...b, text: tl(L, b.text) });
+    const rows = [...(buttons?.length ? [buttons.map(bt)] : []), [{ text: tl(L, address ? "Open wallet in Halley" : "Open Halley"), web_app: { url: APP_URL(address) } }]];
+    await tg("sendMessage", { chat_id: a.tg_user, text: tl(L, html), parse_mode: "HTML", disable_web_page_preview: true, reply_markup: { inline_keyboard: rows } })
       .catch(e => console.error("tg acct", e?.message));
   }
 }
@@ -2355,9 +2414,10 @@ async function actButtons(owner: string, address: string, p?: any) {
 /** A button pressed under an alert: the Telegram user must be linked to the account that owns the position. */
 async function onCallback(cq: any) {
   const [kind, sym, act] = String(cq.data ?? "").split(":");
-  let text = "Done";
+  let text = "Done", L: string | null = null;
   try {
-    const [acc] = await q(`select address from accounts where tg_user = $1`, [cq.from?.id]);
+    const [acc] = await q(`select a.address, coalesce(a.lang, u.lang) lang from accounts a left join tg_users u on u.user_id = a.tg_user where a.tg_user = $1`, [cq.from?.id]);
+    L = acc?.lang ?? langCode(cq.from?.language_code);
     if (!acc) throw new HttpError(403, "not_linked");
     const w = acc.address, symbol = cleanSym(sym);
     if (kind === "g" && act === "safe") text = "Halley " + await guardApply(w, symbol, "telegram");
@@ -2379,6 +2439,7 @@ async function onCallback(cq: any) {
       text = d.act === "hold" || d.act === "broken" ? "Nothing to do now: the carry is under the limit" : "Halley " + await carryApply(c, act === "close" ? { ...d, act: "close", why: d.why ?? "closed_by_user" } : d, "button");
     }
   } catch (e: any) { text = e?.message === "no_agent" ? "No guard key: act in the app" : "Could not act: " + String(e?.detail ?? e?.message).slice(0, 120); }
+  text = tl(L ?? langCode(cq.from?.language_code), text);
   await tg("answerCallbackQuery", { callback_query_id: cq.id, text: text.slice(0, 190), show_alert: true }).catch(() => {});
   if (cq.message?.chat?.id) await tg("sendMessage", { chat_id: cq.message.chat.id, text: hx(text) , parse_mode: "HTML" }).catch(() => {});
 }
@@ -2564,7 +2625,7 @@ function diffAlerts(prev: any, r: any, s: any) {
     if (!was) { if (s.openClose) msgs.push({ kind: "open", html: `<b>New position</b>\n${posLine(p, s.horizon)}${planLine(p)}` }); continue; }
     if (now[key].past && !was.past) { msgs.push({ kind: "past", p, html: `<b>At or past liquidation</b>\n${posLine(p, s.horizon)}` }); continue; }
     const lv = levelOf(t, s.thresholds), lw = levelOf(tOf(was), s.thresholds);
-    if (lv > lw) msgs.push({ kind: "up", p, html: `<b>Risk up</b>: chance of liquidation in ${hzName(s.horizon)} ${pc(tOf(was))} → <b>${pc(t)}</b>\n${posLine(p, s.horizon)}${planLine(p)}` });
+    if (lv > lw) msgs.push({ kind: "up", p, html: `<b>Risk up</b>: chance of liquidation in ${hzName(s.horizon)}: ${pc(tOf(was))} → <b>${pc(t)}</b>\n${posLine(p, s.horizon)}${planLine(p)}` });
     else if (s.riskDown && lv === 0 && lw > 0) msgs.push({ kind: "down", html: `<b>Risk down</b> under ${s.thresholds[0]}%\n${posLine(p, s.horizon)}` });
   }
   if (s.openClose) for (const key of Object.keys(prev)) if (!now[key]) msgs.push({ kind: "closed", html: `<b>Closed or liquidated</b>: ${hx(prev[key].name)}` });

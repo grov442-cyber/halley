@@ -43,6 +43,7 @@
     if (!n || !/[A-Za-z]/.test(n)) return null;   // "4h" has one letter and still needs a translation
     if (cache.has(n)) return cache.get(n);
     var out = exact.has(n) ? exact.get(n) : null;
+    if (out == null && mon.length === 12 && dateRe.test(n)) out = n.replace(/^(?:\w{3},? )/, '').replace(/ (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/, function (_, m) { return ' ' + mon[MON.indexOf(m)]; });
     if (out == null) for (var i = 0; i < pats.length; i++) {
       var m = pats[i].re.exec(n);
       if (!m) continue;
@@ -53,7 +54,6 @@
         .replace(/\{(\d+)\}/g, function (_, d) { return vals[d] != null ? vals[d] : ''; });
       break;
     }
-    if (out == null && mon.length === 12 && dateRe.test(n)) out = n.replace(/^(?:\w{3},? )/, '').replace(/ (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/, function (_, m) { return ' ' + mon[MON.indexOf(m)]; });
     if (out == null && collect && !/^[\w.@:/-]+$/.test(n) && !/[\u0400-\u04ff]/.test(n)) miss.add(n);   // already in the reader's language
     cache.set(n, out);
     return out;

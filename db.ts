@@ -121,6 +121,8 @@ export async function migrate() {
   await q(`create index if not exists alerts_owner on alerts (owner, id desc)`);
   // plan: Pro is paid in mUSDC to Halley's treasury on Solana; every payment is a transaction
   await q(`alter table accounts add column if not exists plan_until timestamptz`);
+  await q(`alter table accounts add column if not exists lang text`);   // the reader's language for alerts
+  await q(`alter table tg_users add column if not exists lang text`);
   await q(`create table if not exists payments (
     id serial primary key,
     wallet text not null,

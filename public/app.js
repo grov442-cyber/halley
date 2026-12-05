@@ -1,5 +1,6 @@
 // Halley front. Talks only to our own /api. No keys, no third-party data calls from the browser.
 const LOC = document.documentElement.lang === "uk" ? "uk-UA" : "en-GB";
+const tLine = s => window.t ? window.t(s) : s;   // alerts are kept in English and shown in the reader's language, line by line
 const UN = document.documentElement.lang === 'uk' ? { h: ' год', d: ' дн', m: ' хв' } : { h: 'h', d: 'd', m: 'm' };   // time units, short   // dates in the reader's language
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -1246,7 +1247,7 @@ function renderSetup(rows) {
   $$('#acSetup [data-i]').forEach(b => b.onclick = () => steps[+b.dataset.i].go());
 }
 function renderFeed(fresh = new Set()) {
-  $('#acFeed').innerHTML = AFEED.length ? AFEED.slice(0, 20).map(a => { const [title, ...rest] = a.text.split('\n'); return `<div class="f ${fresh.has(a.id) ? 'new' : ''}"><b>${esc(title)}</b>${esc(rest.join('\n'))}<time>${dt(a.at)}</time></div>`; }).join('')
+  $('#acFeed').innerHTML = AFEED.length ? AFEED.slice(0, 20).map(a => { const [title, ...rest] = a.text.split('\n').map(tLine); return `<div class="f ${fresh.has(a.id) ? 'new' : ''}"><b>${esc(title)}</b>${esc(rest.join('\n'))}<time>${dt(a.at)}</time></div>`; }).join('')
     : '<div class="none">Alerts land here: risk on your watched wallets, settlements of your cover.</div>';
   if (AFEED[0]) api('/api/account/read', { method: 'POST', body: JSON.stringify({ upto: AFEED[0].id }) }).catch(() => {});
 }
@@ -1258,7 +1259,7 @@ async function pollAlerts() {
     renderFeed(new Set(r.alerts.map(a => a.id)));
     const top = r.alerts[0].text.split('\n');
     toast(top[0]);
-    if (ACC.settings.browser && 'Notification' in window && Notification.permission === 'granted' && document.hidden) new Notification('Halley', { body: r.alerts[0].text.slice(0, 180), icon: '/tg/icon-192.png' });
+    if (ACC.settings.browser && 'Notification' in window && Notification.permission === 'granted' && document.hidden) new Notification('Halley', { body: r.alerts[0].text.split('\n').map(tLine).join('\n').slice(0, 180), icon: '/tg/icon-192.png' });
     if (r.alerts.some(a => a.kind === 'settled')) { ACOV = await api('/api/account/cover'); renderAccount(); }
   } catch {}
 }

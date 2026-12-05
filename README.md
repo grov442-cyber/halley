@@ -259,6 +259,9 @@ Ukrainian perp traders, not translated word for word: whole sentences in the wor
   sentence before it is shown, keeping its links and highlights in place (`<0>`, `<1>` in a key), moving numbers and
   names where Ukrainian puts them (`{0}`), and choosing the plural form (`{0:день|дні|днів}`). What the app renders
   later is caught the same way. Nothing changes what the page does, only what it says.
+- **Alerts in the reader's language.** Telegram alerts, their buttons and the bot's replies come in the language the
+  reader chose on the site or in the mini app (else their Telegram's language). The server translates them line by
+  line from the same dictionary; the account feed keeps them in English and shows them in the reader's language.
 
 ## The risk engine (closed)
 
