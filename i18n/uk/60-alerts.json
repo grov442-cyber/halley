@@ -76,5 +76,7 @@
  "No guard key: act in the app": "Нема ключа вартового: дій у застосунку",
  "Could not act: {0}": "Не вийшло: {0}",
  "Linked to wallet <b>{0}</b>. Alerts from your Halley account will arrive here, and the wallets you watch on the site are now in the app. You can change or turn off alerts in either place.": "Прив'язано до гаманця <b>{0}</b>. Сигнали з твого кабінету Halley приходитимуть сюди, а гаманці, за якими стежиш на сайті, тепер і в застосунку. Змінити чи вимкнути сигнали можна і там, і там.",
- "This link has expired. Open your account on halley.live and press Connect Telegram again.": "Посилання вже не дійсне. Відкрий кабінет на halley.live і ще раз натисни «Підключити Telegram»."
+ "This link has expired. Open your account on halley.live and press Connect Telegram again.": "Посилання вже не дійсне. Відкрий кабінет на halley.live і ще раз натисни «Підключити Telegram».",
+ "<b>Test signal</b>": "<b>Тестовий сигнал</b>",
+ "This is how Halley alerts look. They follow your settings in the app.": "Ось так виглядають сигнали Halley. Вони йдуть за твоїми налаштуваннями в застосунку."
 }

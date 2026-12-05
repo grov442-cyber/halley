@@ -1695,7 +1695,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
   const ip = String(req.headers["cf-connecting-ip"] ?? req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "").split(",")[0].trim();
   if (limited(ip)) return send(res, 429, { error: "too_many_requests" });
   const q = url.searchParams;
-  if (req.headers.cookie?.includes("hl_lang=")) { let tid: number | null = null; try { if (req.headers["x-tg-init"]) tid = Number(tgUser(req).id); } catch {} noteLang(req, sessionOf(req), tid); }
+  if (req.headers["x-lang"] || req.headers.cookie?.includes("hl_lang=")) { let tid: number | null = null; try { if (req.headers["x-tg-init"]) tid = Number(tgUser(req).id); } catch {} noteLang(req, sessionOf(req), tid); }
   switch (url.pathname) {
     case "/api/health": return send(res, 200, { ok: true, data: Boolean(CG_KEY), model: ENGINE.url && ENGINE.key ? "engine" : "open", engine: await engineStatus(), coins: await universe().then(u => u.size).catch(() => null), time: new Date().toISOString() });
     case "/api/auth/nonce": {
@@ -1893,9 +1893,14 @@ const tl = (lang: string | null | undefined, en: string) => !lang || lang === "e
 const langCode = (code?: string | null) => /^uk/i.test(String(code ?? "")) ? "uk" : "en";
 /** The language each reader chose on the site or in the mini app (the hl_lang cookie), kept for their alerts. */
 const langNoted = new Map<string, string>();
+/** The language the page on screen is in: the mini app says it in a header (Telegram may keep no cookies), the site in its cookie. */
+function reqLang(req: IncomingMessage): string | null {
+  const h = String(req.headers["x-lang"] ?? ""), c = cookies(req).hl_lang ?? "";
+  return (LANGS as readonly string[]).includes(h) ? h : (LANGS as readonly string[]).includes(c) ? c : null;
+}
 function noteLang(req: IncomingMessage, owner?: string | null, tgId?: number | null) {
-  const c = cookies(req).hl_lang;
-  if (!pool || !c || !(LANGS as readonly string[]).includes(c)) return;
+  const c = reqLang(req);
+  if (!pool || !c) return;
   if (owner && langNoted.get(owner) !== c) { langNoted.set(owner, c); q(`update accounts set lang = $2 where address = $1`, [owner, c]).catch(() => {}); }
   if (tgId && langNoted.get("tg:" + tgId) !== c) { langNoted.set("tg:" + tgId, c); q(`update tg_users set lang = $2 where user_id = $1`, [tgId, c]).catch(() => {}); }
 }
@@ -2076,7 +2081,8 @@ async function tgApi(req: IncomingMessage, path: string) {
     return tgMe(uid);
   }
   if (path === "/api/tg/test") {   // a sample alert so the user sees what a signal looks like
-    await say(uid, `<b>Test signal</b>\nThis is how Halley alerts look. They follow your settings in the app.`);
+    const [tu] = await q(`select lang from tg_users where user_id = $1`, [uid]);
+    await say(uid, `<b>Test signal</b>\nThis is how Halley alerts look. They follow your settings in the app.`, undefined, reqLang(req) ?? tu?.lang ?? langCode((u as any).language_code));
     return { ok: true };
   }
   throw new HttpError(404, "not_found");

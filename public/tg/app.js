@@ -16,7 +16,7 @@ const haptic = k => { try { k === 'ok' ? TG?.HapticFeedback?.notificationOccurre
 
 /* ---------------- helpers ---------------- */
 async function api(path, opts = {}) {
-  const r = await fetch(path, { credentials: 'same-origin', ...opts, headers: { 'content-type': 'application/json', 'x-tg-init': INIT, ...(opts.headers || {}) } });
+  const r = await fetch(path, { credentials: 'same-origin', ...opts, headers: { 'content-type': 'application/json', 'x-tg-init': INIT, 'x-lang': document.documentElement.lang || 'en', ...(opts.headers || {}) } });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || 'error'), { status: r.status, code: j.error });
   return j;
