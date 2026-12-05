@@ -2094,7 +2094,7 @@ const GREETING = (name?: string) => `Hi${name ? " " + hx(name) : ""}, this is <b
 Halley reads your perp positions on Jupiter Perps and Hyperliquid, prices the chance of liquidation, and insures it in one tap on Solana. Signals arrive here, set up the way you choose in the app.`;
 const GREETING_UK = (name?: string) => `Привіт${name ? ", " + hx(name) : ""}! Це <b>Halley</b>.
 
-Halley читає твої перп-позиції на Jupiter Perps і Hyperliquid, рахує шанс ліквідації й страхує її в один тап на Solana. Сигнали приходять сюди, так, як ти налаштуєш у застосунку.`;
+Я підтягую твої перп-позиції з Jupiter Perps і Hyperliquid, рахую ризик ліквідації й страхую його в один тап на Solana. Сигнали надходитимуть сюди, а налаштувати їх можна в застосунку.`;
 async function onMessage(m: any) {
   const chat = m.chat?.id; if (!chat || m.chat?.type !== "private") return;
   const [tu] = pool ? await q(`insert into tg_users (user_id, lang) values ($1,$2) on conflict (user_id) do update set seen_at = now(), lang = coalesce(tg_users.lang, excluded.lang) returning lang`, [chat, langCode(m.from?.language_code)]).catch(() => [null]) : [null];
@@ -2158,8 +2158,8 @@ if (TG) {
   tg("setChatMenuButton", { menu_button: { type: "web_app", text: "Open", web_app: { url: APP_URL() } } }).catch(e => console.error("tg menu", e?.message));
   tg("setMyShortDescription", { short_description: "Liquidation risk of your perps, priced and insured on Solana." }).catch(() => {});
   tg("setMyDescription", { description: "Halley reads your positions on Jupiter Perps and Hyperliquid, gives each one an honest chance of liquidation, and insures it in one tap as a market on Solana (devnet, test funds). Signals arrive here. Not investment advice." }).catch(() => {});
-  tg("setMyShortDescription", { language_code: "uk", short_description: "Ризик ліквідації твоїх перпів: у цифрах і з покриттям на Solana." }).catch(() => {});
-  tg("setMyDescription", { language_code: "uk", description: "Halley читає твої позиції на Jupiter Perps і Hyperliquid, дає кожній чесний шанс ліквідації й страхує її в один тап як ринок на Solana (девнет, тестові кошти). Сигнали приходять сюди. Не інвестиційна порада." }).catch(() => {});
+  tg("setMyShortDescription", { language_code: "uk", short_description: "Ризик ліквідації твоїх перпів у цифрах і страховка від неї на Solana." }).catch(() => {});
+  tg("setMyDescription", { language_code: "uk", description: "Halley підтягує твої позиції з Jupiter Perps і Hyperliquid, чесно рахує ризик ліквідації кожної й страхує його в один тап через ринок на Solana (devnet, тестові кошти). Сигнали надходять сюди. Не є інвестиційною порадою." }).catch(() => {});
   setInterval(() => watchTick().catch(e => console.error("watch", e?.message)), 60e3);
 }
 
