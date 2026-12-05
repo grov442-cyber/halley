@@ -239,7 +239,7 @@ header nav a{white-space:nowrap}
 .scale i{position:absolute;left:0;top:0;bottom:0;background:var(--ink);width:0;transition:width 1.2s var(--ease)}
 .scale b{position:absolute;top:-6px;width:2px;height:20px;background:var(--acc);left:80%}
 .scale-l{display:flex;justify-content:space-between;font-size:11px;color:var(--ink-3);margin-top:8px}
-.ledger{grid-column:1/-1}
+.ledger{grid-column:1/-1;overflow-x:auto}
 .ledger .empty{padding:28px 20px;display:flex;justify-content:space-between;align-items:center;gap:16px;color:var(--ink-3);font-size:14px}
 
 footer{margin-top:96px;border-top:1px solid var(--line)}
@@ -920,3 +920,7 @@ body.app #account>.sh .ac-bal{flex-wrap:wrap}
 .hl-steps{margin:8px 0 0;padding-left:18px;font-size:13px;line-height:19px}
 .hl-err{padding:8px 0;color:var(--bad,#d55)}
 #hlPos .tr-o span:last-child{display:flex;gap:8px}
+
+/* language switch */
+.lang-btn{height:30px;min-width:38px;padding:0 9px;border-radius:15px;background:var(--well);box-shadow:var(--well-sh);color:var(--ink-2);font:500 12px/1 var(--mono);letter-spacing:.06em;cursor:pointer;transition:color var(--t1) var(--ease)}
+.lang-btn:hover{color:var(--ink)}

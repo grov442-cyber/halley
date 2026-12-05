@@ -1,4 +1,5 @@
 // Halley Telegram mini app. Talks only to our own /api; Telegram identity comes from signed initData.
+const LOC = document.documentElement.lang === "uk" ? "uk-UA" : "en-GB";   // dates in the reader's language
 const TG = window.Telegram?.WebApp;
 const INIT = TG?.initData || '';
 const IN_TG = Boolean(INIT);
@@ -27,8 +28,9 @@ const usd = v => !Number.isFinite(v) ? '—' : Math.abs(v) >= 1e6 ? '$' + (v / 1
 const pct = (p, d = 1) => (p * 100).toFixed(d) + '%';
 const pctS = p => p == null ? 'far' : p < .001 ? '<0.1%' : p > .999 ? '>99.9%' : pct(p);
 const short = a => a.slice(0, 4) + '…' + a.slice(-4);
-const hrs = h => h < 24 ? h + 'h' : h === 24 ? '24h' : (h / 24) + 'd';
-const left = iso => { const ms = Date.parse(iso) - Date.now(); if (ms <= 0) return 'closing'; const d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5), m = Math.floor(ms % 36e5 / 6e4); return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`; };
+const UN = document.documentElement.lang === 'uk' ? { h: ' год', d: ' дн', m: ' хв' } : { h: 'h', d: 'd', m: 'm' };   // time units, short
+const hrs = h => h < 24 ? h + UN.h : (h / 24) + UN.d;
+const left = iso => { const ms = Date.parse(iso) - Date.now(); if (ms <= 0) return 'closing'; const d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5), m = Math.floor(ms % 36e5 / 6e4); return d ? `${d}${UN.d} ${h}${UN.h}` : h ? `${h}${UN.h} ${m}${UN.m}` : `${m}${UN.m}`; };
 let toastT;
 const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600); };
 const ERR = {
@@ -81,6 +83,17 @@ const LOCAL_W = 'halley-tg-wallets';
 const S = { wallet: null, pos: null, pick: {}, me: null, mkTab: 'live' };
 const params = new URLSearchParams(location.search);
 const startParam = TG?.initDataUnsafe?.start_param || params.get('w') || '';
+if (params.has('lang')) { const u = new URL(location.href); u.searchParams.delete('lang'); history.replaceState(null, '', u.pathname + u.search + u.hash); }   // the server keeps the choice in a cookie
+/* language: the reader's choice (cookie), else Telegram's own language; switching reloads the app in place */
+const LANG = document.documentElement.lang === 'uk' ? 'uk' : 'en';
+const setLang = l => { const u = new URL(location.href); u.searchParams.set('lang', l); location.replace(u); };
+if (!/(^|;\s*)hl_lang=/.test(document.cookie) && /^uk/.test(TG?.initDataUnsafe?.user?.language_code || '') && LANG !== 'uk' && !sessionStorage.getItem('hl-lang-tried')) {
+  sessionStorage.setItem('hl-lang-tried', '1'); setLang('uk');
+}
+document.querySelectorAll('#stLang button').forEach(b => {
+  b.classList.toggle('on', b.dataset.v === LANG);
+  b.addEventListener('click', () => { if (b.dataset.v !== LANG) setLang(b.dataset.v); });
+});
 
 /* ---------------- bottom bar: the bar's top edge rises and wraps around the active tab's bubble.
    Bubble and bump ride one spring; the bump widens a little with speed, the icon grows in on arrival. ---------------- */
@@ -541,8 +554,8 @@ async function loadProfile() {
     return;
   }
   const pro = P.plan.id === 'pro', I = P.insured, U = P.underwrote, A = P.activity;
-  const since = new Date(P.since).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-  const until = P.plan.until ? new Date(P.plan.until).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
+  const since = new Date(P.since).toLocaleDateString(LOC, { day: 'numeric', month: 'short', year: 'numeric' });
+  const until = P.plan.until ? new Date(P.plan.until).toLocaleDateString(LOC, { day: 'numeric', month: 'short' }) : '';
   const ps = P.perps?.positions ?? [];
   box.innerHTML = `<div class="card me-head"><span class="me-ava" style="--h:${hue(P.address)}">${esc(P.address.slice(0, 2))}</span>
       <div><b class="num">${esc(short(P.address))}</b><small>Since ${since} · linked to halley.live</small></div><span class="me-badge ${pro ? 'pro' : ''}">${pro ? 'Pro' : 'Free'}</span></div>

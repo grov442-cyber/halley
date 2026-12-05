@@ -1,4 +1,6 @@
 // Halley front. Talks only to our own /api. No keys, no third-party data calls from the browser.
+const LOC = document.documentElement.lang === "uk" ? "uk-UA" : "en-GB";
+const UN = document.documentElement.lang === 'uk' ? { h: ' год', d: ' дн', m: ' хв' } : { h: 'h', d: 'd', m: 'm' };   // time units, short   // dates in the reader's language
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const NS = 'http://www.w3.org/2000/svg';
@@ -27,7 +29,7 @@ async function apiRaw(path, opts) {
 const fmtPx = v => !Number.isFinite(v) ? '—' : v >= 1000 ? '$' + Math.round(v).toLocaleString('en') : v >= 100 ? '$' + v.toFixed(1) : v >= 1 ? '$' + v.toFixed(2) : v >= .01 ? '$' + v.toFixed(4) : '$' + v.toPrecision(3);
 const fmtUsd = v => v >= 1e9 ? '$' + (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? '$' + (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? '$' + (v / 1e3).toFixed(0) + 'K' : '$' + Math.round(v);
 const pct = (p, d = 1) => (p * 100).toFixed(d) + '%';
-const dayName = d => new Date(Date.now() + d * 864e5).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
+const dayName = d => new Date(Date.now() + d * 864e5).toLocaleDateString(LOC, { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
 const short = a => a.slice(0, 4) + '…' + a.slice(-4);
 const VENUE = { jupiter: 'Jupiter Perps', hyperliquid: 'Hyperliquid', pacifica: 'Pacifica testnet' };
 const venueName = v => VENUE[v] ?? v;
@@ -42,6 +44,16 @@ let toastT;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600); }
 const ERR = { data_not_configured: 'Live market data is being connected.', data_rate_limited: 'Data provider is busy, try again in a minute.', no_pool: 'No pool with liquidity for this token.', short_history: 'Not enough price history for this token yet.', bad_strike: 'Pick a level closer to the price.', too_many_requests: 'Too many requests, slow down a little.', engine_unavailable: 'The Halley engine is not reachable right now. Try again in a minute.', bad_level: 'Pick a level closer to the price.' };
 const errText = e => ERR[e.code] || 'Something went wrong. Try again.';
+
+/* ---------------- language: English or Ukrainian, kept in a cookie by the server ---------------- */
+const LANG = document.documentElement.lang === 'uk' ? 'uk' : 'en';
+(() => {
+  const b = $('#lang'); if (!b) return;
+  b.textContent = LANG === 'uk' ? 'EN' : 'UA';
+  b.setAttribute('aria-label', LANG === 'uk' ? 'Language: English' : 'Мова: українська');
+  b.title = LANG === 'uk' ? 'In English' : 'Українською';
+  b.addEventListener('click', () => { const u = new URL(location.href); u.searchParams.set('lang', LANG === 'uk' ? 'en' : 'uk'); location.href = u; });
+})();
 
 /* ---------------- theme ---------------- */
 $('#theme').addEventListener('click', () => {
@@ -120,7 +132,7 @@ function drawOrbit(animateTo) {
   for (let d = -SPAN; d <= SPAN; d++) {
     const p = posAt(d), n = normal(p), maj = d % 7 === 0, L = maj ? 10 : 5;
     el('line', { class: 'tick' + (maj ? ' maj' : ''), x1: p.x - n.x * L, y1: p.y - n.y * L, x2: p.x - n.x, y2: p.y - n.y }, svg);
-    if (maj && !(mob && d === 0)) { const t = el('text', { class: 'tl' + (d === 0 ? ' now' : ''), x: p.x - n.x * (mob ? 44 : 22), y: p.y - n.y * (mob ? 44 : 22) + (mob ? 10 : 4), 'text-anchor': 'middle' }, svg); t.textContent = d === 0 ? 'now' : (d > 0 ? '+' : '−') + Math.abs(d) + 'd'; }
+    if (maj && !(mob && d === 0)) { const t = el('text', { class: 'tl' + (d === 0 ? ' now' : ''), x: p.x - n.x * (mob ? 44 : 22), y: p.y - n.y * (mob ? 44 : 22) + (mob ? 10 : 4), 'text-anchor': 'middle' }, svg); t.textContent = d === 0 ? 'now' : (d > 0 ? '+' : '−') + Math.abs(d) + UN.d.trim(); }
   }
   el('circle', { class: 'sun-r', cx: F.x, cy: F.y, r: 22 }, svg);
   el('circle', { class: 'sun-c', cx: F.x, cy: F.y, r: 9 }, svg);
@@ -392,7 +404,7 @@ $('#logout').onclick = async () => { await api('/api/auth/logout', { method: 'PO
 setInterval(() => {
   if (!S.odds) return; const left = Math.max(0, Date.parse(S.odds.closesAt) - Date.now());
   const dd = Math.floor(left / 864e5), hh = Math.floor(left % 864e5 / 36e5), mm = Math.floor(left % 36e5 / 6e4), ss = Math.floor(left % 6e4 / 1e3);
-  $('#cd').textContent = `${dayName(S.days)} · in ${dd ? dd + 'd ' : ''}${[hh, mm, ss].map(v => String(v).padStart(2, '0')).join(':')}`;
+  $('#cd').textContent = `${dayName(S.days)} · in ${dd ? dd + UN.d + ' ' : ''}${[hh, mm, ss].map(v => String(v).padStart(2, '0')).join(':')}`;
 }, 1000);
 
 /* ---------------- boot ---------------- */
@@ -492,7 +504,7 @@ $('#blink').addEventListener('click', () => { navigator.clipboard?.writeText(loc
 /* live markets table */
 let LIVE = [], liveTab = 'live';
 const setLiveTab = seg($('#liveTab'), b => { liveTab = b.dataset.d; loadLive(); });
-const left = iso => { const ms = Date.parse(iso) - Date.now(); if (ms <= 0) return 'closing'; const d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5), mi = Math.floor(ms % 36e5 / 6e4); return d ? `${d}d ${h}h` : h ? `${h}h ${mi}m` : `${mi}m`; };
+const left = iso => { const ms = Date.parse(iso) - Date.now(); if (ms <= 0) return 'closing'; const d = Math.floor(ms / 864e5), h = Math.floor(ms % 864e5 / 36e5), mi = Math.floor(ms % 36e5 / 6e4); return d ? `${d}${UN.d} ${h}${UN.h}` : h ? `${h}${UN.h} ${mi}${UN.m}` : `${mi}${UN.m}`; };
 async function loadLive() {
   try {
     const qs = liveTab === 'settled' ? 'status=settled' : liveTab === 'mine' ? 'status=all&mine=1' : 'status=live';
@@ -754,7 +766,7 @@ async function loadCourt() {
 /* ================= positions: read a wallet on Jupiter Perps / Hyperliquid, risk card and plan per position ================= */
 const POS = { res: null, pick: {}, bot: null };
 api('/api/bot').then(r => { POS.bot = r.telegram; if (POS.res) renderPositions(); }).catch(() => {});
-const hrsText = h => h < 24 ? h + 'h' : h === 24 ? '24h' : (h / 24) + 'd';
+const hrsText = h => h < 24 ? h + UN.h : (h / 24) + UN.d;
 const sgnUsd = v => (v >= 0 ? '+' : '−') + fmtUsd(Math.abs(v));
 const POSERR = { bad_address: 'That is not a Solana or 0x address.', venue_unavailable: 'The venue did not answer. Try again in a minute.', bad_hours: 'Pick a term.', bad_level: 'Liquidation is too far from the price to price as a policy.' };
 async function loadPositions(addr) {
@@ -1068,7 +1080,7 @@ async function loadQA() {
   catch { $('#qa').innerHTML = '<div class="qa-wait t3">The checks are not available right now.</div>'; }
 }
 const p1 = v => v == null ? '—' : v < .001 ? '<0.1%' : (v * 100).toFixed(v < .1 ? 1 : 0) + '%';
-const dt = iso => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }) + ' UTC';
+const dt = iso => new Date(iso).toLocaleString(LOC, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }) + ' UTC';
 const VERD = { in_line: ['in line', 'v-ok'], overstates: ['we say too much', 'v-hi'], understates: ['we say too little', 'v-lo'], few: ['few checks yet', 'v-few'] };
 function qaChart(bins) {
   const W = 320, H = 260, L = 34, B = 26, T = 8, R = 8, mx = Math.min(1, Math.max(.2, ...bins.filter(b => b.n).map(b => Math.max(b.said, b.hi))) * 1.08);
@@ -1103,7 +1115,7 @@ function renderQA() {
   const binsRows = a.bins.filter(b => b.n).map(b => { const [t, c] = VERD[b.verdict]; return `<tr><td class="num">${Math.round(b.from * 100)}–${Math.round(b.to * 100)}%</td><td class="r num">${b.n}</td><td class="r num">${p1(b.said)}</td><td class="r num">${p1(b.happened)}</td><td class="r ${c}">${t}</td></tr>`; }).join('');
   const sliceRows = g.slices.filter(s => s.n).map(s => `<tr><td>${s.key}</td><td class="r num">${s.n}</td><td class="r num">${p1(s.said)}</td><td class="r num">${p1(s.happened)}</td><td class="r num">${s.skill == null ? '—' : (s.skill > 0 ? '+' : '') + Math.round(s.skill * 100) + '%'}</td></tr>`).join('');
   const assetRows = g.assets.slice(0, 14).map(s => `<tr><td>${esc(s.asset)}</td><td class="r num">${s.n}</td><td class="r num">${p1(s.said)}</td><td class="r num">${p1(s.happened)}</td><td class="r num ${s.skill != null && s.skill < 0 ? 'v-hi' : ''}">${s.skill == null ? '—' : (s.skill > 0 ? '+' : '') + Math.round(s.skill * 100) + '%'}</td></tr>`).join('');
-  const lvl = x => `${esc(x.asset)} ${x.level > x.spot ? 'up' : 'down'} ${Math.abs((x.level / x.spot - 1) * 100).toFixed(0)}% in ${x.hours === 24 ? '24h' : '7d'} · ${new Date(x.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`;
+  const lvl = x => `${esc(x.asset)} ${x.level > x.spot ? 'up' : 'down'} ${Math.abs((x.level / x.spot - 1) * 100).toFixed(0)}% in ${x.hours === 24 ? '24h' : '7d'} · ${new Date(x.at).toLocaleDateString(LOC, { day: 'numeric', month: 'short' })}`;
   box.innerHTML = `<div class="qa-top"><p>${intro}</p>${models}</div>
     <div class="qa-m">
       <div><span>Checks scored</span><b>${a.n.toLocaleString('en')}</b><small>${g.assets.length} coins</small></div>
@@ -1167,7 +1179,7 @@ function renderAccount() {
   $('#acWn').textContent = `${ACC.watches.length} of ${ACC.plan?.wallets ?? 5}`;
   $('#acWatch').innerHTML = ACC.watches.map(w => `<div class="w"><span class="a">${esc(short(w.address))}</span><span class="i">${w.positions ? `${w.positions} open${w.worst ? ` · highest ${hzLbl(ACC.settings.horizon)} ${p1(w.worst.t)}, ${esc(w.worst.name)}` : ''}` : 'no open positions'}</span>
     <button data-open="${esc(w.address)}">Open</button><button data-rm="${esc(w.address)}">Remove</button></div>`).join('')
-    || `<div class="w"><span class="i">Add a wallet and Halley checks its positions for you${S.me ? `. <button class="lnk" data-add="${S.me}">Watch this wallet</button>` : ''}</span></div>`;
+    || `<div class="w"><span class="i" style="white-space:normal">Add a wallet and Halley checks its positions for you${S.me ? `. <button class="lnk" data-add="${S.me}">Watch this wallet</button>` : ''}</span></div>`;
   $$('#acWatch [data-open]').forEach(x => x.onclick = () => { loadPositions(x.dataset.open); goView('positions'); });
   $$('#acWatch [data-rm]').forEach(x => x.onclick = async () => { ACC = await api('/api/account/unwatch', { method: 'POST', body: JSON.stringify({ address: x.dataset.rm }) }); renderAccount(); });
   $$('#acWatch [data-add]').forEach(x => x.onclick = () => watchAddr(x.dataset.add));
@@ -1347,7 +1359,7 @@ function renderProfile() {
   const P = PROF, el = $('#acProf'); if (!el) return;
   if (!P) { el.classList.add('hidden'); return; }
   el.classList.remove('hidden');
-  const since = new Date(P.since).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  const since = new Date(P.since).toLocaleDateString(LOC, { day: 'numeric', month: 'short', year: 'numeric' });
   const pro = P.plan.id === 'pro';
   const cell = (k, v, s, cls = '') => `<div><div class="k">${k}</div><div class="v num ${cls}">${v}</div><small>${s}</small></div>`;
   const I = P.insured, U = P.underwrote, A = P.activity;
@@ -1371,7 +1383,7 @@ function renderProfile() {
         ${[0, 1, 2].map(k => `<td class="r num">${L?.touch ? p1(L.touch[k]) : '—'}</td>`).join('')}</tr>`; }).join('')}</tbody></table>`;
   acTrade();
   // plan
-  const pl = $('#acPlan'), until = P.plan.until ? new Date(P.plan.until).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
+  const pl = $('#acPlan'), until = P.plan.until ? new Date(P.plan.until).toLocaleDateString(LOC, { day: 'numeric', month: 'short' }) : '';
   const feat = [[`${pro ? 25 : 5} watched wallets`, `${P.plan.watching} in use`], [`Checks every ${pro ? 'minute' : '5 minutes'}`, pro ? 'fastest' : 'Pro: every minute'], ['Alerts on the site and in Telegram', '']];
   pl.innerHTML = `<div class="ac-h"><h3>Plan</h3><span class="ac-badge ${pro ? 'pro' : ''}">${pro ? `Pro until ${until}` : 'Free'}</span></div>
     <ul class="pl-f">${feat.map(([a, b]) => `<li><svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></svg><span>${a}</span><small>${b}</small></li>`).join('')}</ul>
@@ -1379,7 +1391,7 @@ function renderProfile() {
     <small class="t3">Paid from this wallet to the Halley treasury, one signature.</small></div>`;
   const pays = P.payments ?? [];
   $('#acPays').innerHTML = `<div class="ac-h"><h3>Payments</h3><span class="t3 small">from this wallet to the treasury</span></div>${pays.length
-    ? `<table><thead><tr><th>Date</th><th>For</th><th class="r">Amount</th><th class="r">Transaction</th></tr></thead><tbody>${pays.map(x => `<tr><td class="num">${new Date(x.at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</td><td>Pro, 30 days${x.until ? ` · to ${new Date(x.until).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : ''}</td><td class="r num">${mu(x.amount)} mUSDC</td><td class="r"><a class="lnk" href="https://solscan.io/tx/${esc(x.tx)}?cluster=devnet" target="_blank" rel="noopener">${esc(short(x.tx))}</a></td></tr>`).join('')}</tbody></table>`
+    ? `<table><thead><tr><th>Date</th><th>For</th><th class="r">Amount</th><th class="r">Transaction</th></tr></thead><tbody>${pays.map(x => `<tr><td class="num">${new Date(x.at).toLocaleDateString(LOC, { day: 'numeric', month: 'short', year: 'numeric' })}</td><td>Pro, 30 days${x.until ? ` · to ${new Date(x.until).toLocaleDateString(LOC, { day: 'numeric', month: 'short' })}` : ''}</td><td class="r num">${mu(x.amount)} mUSDC</td><td class="r"><a class="lnk" href="https://solscan.io/tx/${esc(x.tx)}?cluster=devnet" target="_blank" rel="noopener">${esc(short(x.tx))}</a></td></tr>`).join('')}</tbody></table>`
     : '<div class="ac-empty">No payments yet. Free needs none; Pro is paid here, one signature, in mUSDC.</div>'}
     <div class="pl-cmp"><div><b>Free</b><span>5 watched wallets</span><span>checks every 5 minutes</span><span>alerts on the site and in Telegram</span></div><div class="pro"><b>Pro · ${P.plan.price} mUSDC / 30 days</b><span>25 watched wallets</span><span>checks every minute</span><span>everything in Free</span></div></div>`;
   $('#plGo').onclick = async ev => {
@@ -1388,7 +1400,7 @@ function renderProfile() {
       const prep = await api('/api/account/pro', { method: 'POST', body: '{}' });
       b.textContent = 'Paying on Solana…';
       const r = await signAndSend(prep);
-      toast(`Pro is on until ${new Date(r.until).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}`);
+      toast(`Pro is on until ${new Date(r.until).toLocaleDateString(LOC, { day: 'numeric', month: 'short' })}`);
       await loadAccount(); refreshBal();
     } catch (e) { toast(mErr(e)); b.disabled = false; b.textContent = was; }
   };
@@ -1418,7 +1430,7 @@ seg($('#fuHedge'), b => { FU.hedge = b.dataset.d; fuQuote(); });
 $('#fuUsd').addEventListener('input', () => { clearTimeout(FU.t); FU.t = setTimeout(fuQuote, 400); });
 $('#fuAuto').addEventListener('change', fuRender);
 const fhrs = h => h == null ? '—' : h < 48 ? Math.round(h) + ' h' : (h / 24).toFixed(1) + ' days';
-const frate = r => r == null ? '—' : (r * 100).toFixed(4) + '%/h';
+const frate = r => r == null ? '—' : (r * 100).toFixed(4) + '%/' + UN.h.trim();
 const FVERD = { ok: ['Worth it', 'After fees and the liquidation risk, the expected result is positive.'], funding_against: ['Funding against', 'Funding pays the other side now. Nothing to earn.'],
   too_risky: ['Too risky', 'Even at low leverage the perp leg is too likely to be liquidated over this term.'], fees_exceed: ['Fees eat it', 'The funding over this term does not cover the fees in and out.'],
   no_edge: ['No edge', 'Fees and the liquidation risk take what funding pays.'] };
@@ -1582,7 +1594,7 @@ function hlForm() {
     <form class="fu-form" id="hlF" autocomplete="off" style="border:0">
       <div class="ck-row"><span class="ck-l">Coin</span><input id="hlSym" class="hl-in" value="${esc(HL.sym ?? 'ETH')}" maxlength="10"></div>
       <div class="ck-row"><span class="ck-l">Side</span><div class="seg" id="hlSide" role="group"><span class="pill"></span><button type="button" data-d="long" aria-pressed="${HL.side === 'long'}">Long</button><button type="button" data-d="short" aria-pressed="${HL.side === 'short'}">Short</button></div></div>
-      <div class="ck-row"><span class="ck-l">Hold for</span><div class="seg" id="hlDays" role="group"><span class="pill"></span>${[0, 1, 3, 7].map(d => `<button type="button" data-d="${d}" aria-pressed="${HL.days === d}">${d ? d + 'd' : '10m'}</button>`).join('')}</div></div>
+      <div class="ck-row"><span class="ck-l">Hold for</span><div class="seg" id="hlDays" role="group"><span class="pill"></span>${[0, 1, 3, 7].map(d => `<button type="button" data-d="${d}" aria-pressed="${HL.days === d}">${d ? d + UN.d : '10' + UN.m}</button>`).join('')}</div></div>
       <div class="hl-grid">
         <label class="hl-f"><span>Leverage</span><input id="hlLev" class="hl-in" type="number" min="1" max="50" value="3"></label>
         <label class="hl-f"><span>Margin, $</span><input id="hlMargin" class="hl-in" type="number" min="10" max="1000" value="20"></label>

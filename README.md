@@ -245,6 +245,21 @@ or cuts the size the plan names; the guard does the same by itself every two min
   mainnet. Until an account has test USDC, Hyperliquid refuses the key (`Must deposit before performing actions`) and
   Halley says so.
 
+## Languages: English and Ukrainian
+
+The site, the account and the Telegram mini app are in English and Ukrainian. The Ukrainian version is written for
+Ukrainian perp traders, not translated word for word: whole sentences in the words traders use (перп, ліквідація,
+плече, фандинг, лонг і шорт, стоп і тейк, докинути маржу), with Ukrainian plural forms, dates and number formats.
+
+- **How it picks the language.** `?lang=uk` or a `/uk` link, then the reader's saved choice (a cookie), then the
+  browser's language. In Telegram, a Ukrainian Telegram app opens the mini app in Ukrainian. A UA / EN button in the
+  header and a Language row in the mini app switch it.
+- **How it works.** The pages are written in English. The server marks a Ukrainian page, translates its title and
+  description, and serves the dictionary (`i18n/uk/*.json`, about 1,100 sentences). `public/i18n.js` rewrites each
+  sentence before it is shown, keeping its links and highlights in place (`<0>`, `<1>` in a key), moving numbers and
+  names where Ukrainian puts them (`{0}`), and choosing the plural form (`{0:день|дні|днів}`). What the app renders
+  later is caught the same way. Nothing changes what the page does, only what it says.
+
 ## The risk engine (closed)
 
 Probabilities, liquidation risk and court verdicts come from the team's closed engine API, called only from the
@@ -287,7 +302,8 @@ guest wallet and SIWS sign-in, pm-AMM policies, trading, sponsored fees, settlem
 Blinks, positions from Jupiter Perps, Pacifica and Hyperliquid, opening and managing Pacifica and Hyperliquid positions from Halley (market and
 limit entries, size by risk, take-profit and stop, insured trades), the funding carry with its guard, the guard key
 and actions from Telegram alerts, the court on real trades, the trade check, insurance from a live position, selling
-cover, the account with alerts, the Telegram bot and mini app, the court, and the two public tests of accuracy. Not
+cover, the account with alerts, the Telegram bot and mini app, the court, the two public tests of accuracy, and the
+Ukrainian version of the site, the account and the mini app. Not
 built during the hackathon: the closed risk engine.
 
 ## Run

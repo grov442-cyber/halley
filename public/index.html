@@ -8,6 +8,7 @@
 <meta name="theme-color" content="#111114">
 <link rel="icon" href="/favicon.svg?v=2" type="image/svg+xml" sizes="any">
 <script>(function(){var q=new URLSearchParams(location.search).get('theme');var t=q||localStorage.getItem('halley-theme')||'dark';document.documentElement.dataset.theme=t;})();</script>
+<script>(function(){var u=new URL(location.href);if(u.searchParams.has('lang')){u.searchParams.delete('lang');history.replaceState(null,'',u.pathname+u.search+u.hash)}})();</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500&family=Geist+Mono:wght@400;500&display=swap">
@@ -23,6 +24,7 @@
   <span class="app-tag">App</span>
   <span class="sp"></span>
   <span class="net"><i></i>Solana devnet</span>
+  <button class="lang-btn" id="lang" translate="no" aria-label="Мова: українська" title="Українською">UA</button>
   <button class="theme-btn" id="theme" aria-label="Switch theme">
     <svg class="icon moon" viewBox="0 0 16 16"><path d="M13.5 9.5A5.5 5.5 0 0 1 6.5 2.5a5.5 5.5 0 1 0 7 7Z"/></svg>
     <svg class="icon sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/></svg>
@@ -178,7 +180,7 @@
         <li><b>Signals</b><span>You pick the horizon, the thresholds, how often to check and your quiet hours.</span></li>
         <li><b>Cover</b><span>Buy or sell policies with a devnet wallet that lives on your phone. No extension needed.</span></li>
       </ul>
-      <div class="acts"><a class="btn btn-acc btn-lg" href="https://t.me/HalleyLive_bot?startapp" target="_blank" rel="noopener"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M21.4 4.2 2.9 11.3c-1.3.5-1.2 1.2-.2 1.5l4.7 1.5 1.8 5.6c.2.7.4.9.9.9.4 0 .6-.2.9-.4l2.3-2.2 4.7 3.5c.9.5 1.5.2 1.7-.8l3.1-14.6c.3-1.3-.5-1.8-1.4-1.4ZM9.2 14.1l9-5.7c.4-.3.8-.1.5.2l-7.4 6.7-.3 3.2-1.8-4.4Z"/></svg>Open @HalleyLive_bot</a><span class="t3 tgx-note">Free. English only for now. Solana devnet, test funds.</span></div>
+      <div class="acts"><a class="btn btn-acc btn-lg" href="https://t.me/HalleyLive_bot?startapp" target="_blank" rel="noopener"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M21.4 4.2 2.9 11.3c-1.3.5-1.2 1.2-.2 1.5l4.7 1.5 1.8 5.6c.2.7.4.9.9.9.4 0 .6-.2.9-.4l2.3-2.2 4.7 3.5c.9.5 1.5.2 1.7-.8l3.1-14.6c.3-1.3-.5-1.8-1.4-1.4ZM9.2 14.1l9-5.7c.4-.3.8-.1.5.2l-7.4 6.7-.3 3.2-1.8-4.4Z"/></svg>Open @HalleyLive_bot</a><span class="t3 tgx-note">Free. English and Ukrainian. Solana devnet, test funds.</span></div>
     </div>
     <div class="tgx-phone"><div class="tgx-frame"><div class="tgx-screen" id="tgxScreen"><iframe class="tgx-app" id="tgxApp" title="Halley Telegram app, live" loading="lazy" data-src="/tg/?embed=1"></iframe></div></div></div>
   </section>

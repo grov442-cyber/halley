@@ -1822,7 +1822,35 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
   }
 }
 
-async function serveStatic(res: ServerResponse, path: string) {
+/* ---------------- languages ----------------
+   The site is written in English; other languages are dictionaries in i18n/<lang>/*.json (whole sentences, written for
+   that language, not word for word), applied in the browser by public/i18n.js. The language comes from ?lang=, then the
+   hl_lang cookie, then /uk links, then the browser's Accept-Language. */
+const LANGS = ["en", "uk"] as const;
+type Lang = typeof LANGS[number];
+const I18N: Record<string, Record<string, string>> = {};
+async function loadI18n() {
+  const { readdir } = await import("node:fs/promises");
+  for (const l of LANGS) {
+    if (l === "en") continue;
+    const dir = join(import.meta.dirname, "i18n", l), out: Record<string, string> = {};
+    try { for (const f of (await readdir(dir)).filter(f => f.endsWith(".json")).sort()) Object.assign(out, JSON.parse(await readFile(join(dir, f), "utf8"))); }
+    catch (e: any) { console.error("i18n", l, e?.message); }
+    I18N[l] = out;
+  }
+}
+await loadI18n();
+function langOf(req: IncomingMessage, url: URL): Lang {
+  const q = url.searchParams.get("lang");
+  if (q && (LANGS as readonly string[]).includes(q)) return q as Lang;
+  const c = cookies(req).hl_lang;
+  if (c && (LANGS as readonly string[]).includes(c)) return c as Lang;
+  return /^uk\b/i.test(String(req.headers["accept-language"] ?? "")) ? "uk" : "en";
+}
+/** A sentence in the reader's language (server-side texts: page title, description, Telegram). */
+const tl = (lang: string, en: string) => (lang !== "en" && I18N[lang]?.[en]) || en;
+
+async function serveStatic(res: ServerResponse, path: string, lang: Lang = "en", setLang = false) {
   let p = normalize(decodeURIComponent(path)).replace(/^(\.\.[/\\])+/, "");
   if (p === "/" || p === "") p = "/index.html";
   let file = join(PUBLIC, p);
@@ -1832,9 +1860,21 @@ async function serveStatic(res: ServerResponse, path: string) {
   try {
     let body: Buffer | string = await readFile(file);
     const ext = extname(file);
-    if (ext === ".html") body = body.toString().replaceAll("__V__", BUILD);
-    res.writeHead(200, { ...(p.startsWith("/tg/") || p === "/tg" ? TG_HEADERS : SEC_HEADERS), "content-type": TYPES[ext] ?? "application/octet-stream",
-      "cache-control": ext === ".html" ? "no-cache" : "public, max-age=3600" });
+    if (ext === ".html") {
+      body = body.toString().replaceAll("__V__", BUILD);
+      if (lang !== "en") {
+        // the page is translated before it is shown: hidden until public/i18n.js has run over it
+        body = body.replace(/<html lang="en"/i, `<html lang="${lang}" class="i18n-wait"`)
+          .replace(/<title>([^<]*)<\/title>/, (_m, t) => `<title>${tl(lang, t)}</title>`)
+          .replace(/(<meta name="description" content=")([^"]*)"/, (_m, a, d) => `${a}${tl(lang, d).replace(/"/g, "&quot;")}"`)
+          .replace("</head>", `<style>.i18n-wait body{visibility:hidden}</style><script src="/i18n/${lang}.js?v=${BUILD}" defer></script><script src="/i18n.js?v=${BUILD}" defer></script></head>`);
+      }
+    }
+    const headers: Record<string, string> = { ...(p.startsWith("/tg/") || p === "/tg" ? TG_HEADERS : SEC_HEADERS), "content-type": TYPES[ext] ?? "application/octet-stream",
+      "cache-control": ext === ".html" ? "no-cache" : "public, max-age=3600" };
+    if (ext === ".html") headers["vary"] = "Cookie, Accept-Language";
+    if (setLang) headers["set-cookie"] = `hl_lang=${lang}; Path=/; Max-Age=31536000; SameSite=Lax; Secure`;
+    res.writeHead(200, headers);
     res.end(body);
   } catch { send(res, 404, { error: "not_found" }); }
 }
@@ -1851,7 +1891,20 @@ createServer(async (req, res) => {
     if (isPost && !isAction && !sameOrigin(req)) return send(res, 403, { error: "forbidden" });
     if (req.method !== "GET" && req.method !== "HEAD" && !isPost && !(isAction && req.method === "OPTIONS")) return send(res, 405, { error: "method_not_allowed" });
     if (url.pathname.startsWith("/api/")) return await api(req, res, url);
-    return await serveStatic(res, url.pathname);
+    // /uk, /uk/app#… : the same pages in Ukrainian (the choice is kept in a cookie)
+    const ul = /^\/(uk|en)(\/.*)?$/.exec(url.pathname);
+    if (ul) {
+      const rest = ul[2] && ul[2] !== "/" ? ul[2] : "/";
+      res.writeHead(302, { location: rest + (url.search ? url.search : ""), "set-cookie": `hl_lang=${ul[1]}; Path=/; Max-Age=31536000; SameSite=Lax; Secure`, "cache-control": "no-store" });
+      return res.end();
+    }
+    const im = /^\/i18n\/([a-z]{2})\.js$/.exec(url.pathname);
+    if (im && I18N[im[1]]) {
+      res.writeHead(200, { ...SEC_HEADERS, "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=3600" });
+      return res.end("window.I18N=" + JSON.stringify(I18N[im[1]]) + ";");
+    }
+    const lang = langOf(req, url);
+    return await serveStatic(res, url.pathname, lang, url.searchParams.has("lang"));
   } catch (e) {
     // our own modules (chain, venues) throw plain errors with a status and a short code: pass those through as they are
     const own = !(e instanceof HttpError) && Number.isInteger((e as any)?.status) && /^[a-z_0-9]{3,40}$/.test(String((e as Error)?.message));
