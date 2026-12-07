@@ -1769,7 +1769,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
     }
     case "/api/token": return send(res, 200, await tokenInfo(q.get("mint") ?? ""), { "cache-control": "public, max-age=60" });
     case "/api/odds": return send(res, 200, await odds(q.get("mint") ?? "", Number(q.get("strike")), Number(q.get("days"))));
-    case "/api/radar": return send(res, 200, RADAR, { "cache-control": "public, max-age=60" });
+    case "/api/radar": return send(res, 200, RADAR, { "cache-control": RADAR.rows.length ? "public, max-age=60" : "no-store" });
     case "/api/board": return send(res, 200, await board(), { "cache-control": "public, max-age=60" });
     case "/api/markets": {
       if (req.method === "POST") { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await openMarket(me, await body(req))); }
