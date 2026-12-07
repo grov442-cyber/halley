@@ -236,6 +236,18 @@
   </div>
 
 
+  <section id="radar" data-view="check">
+    <div class="sh"><div><h2>Long-tail radar</h2><p>The Solana tokens CoinGecko sees trending right now, priced by the Halley engine on a year of their own candles. A 20% drop is about where a 5× long is liquidated, a 20% rise is the same for a 5× short. Tap a token to check a trade on it.</p></div>
+      <span class="t3 small num" id="radarAt"></span></div>
+    <div class="panel tbl">
+      <table>
+        <thead><tr><th>Token</th><th class="r">Price</th><th class="r hide-m">24h</th><th class="r hide-m">Pool</th><th class="r">5× long, 24h</th><th class="r">5× long, 7d</th><th class="r">5× short, 7d</th></tr></thead>
+        <tbody id="radarRows"><tr><td colspan="7" class="t3">Loading…</td></tr></tbody>
+      </table>
+    </div>
+    <p class="t3 small ck-cg">Data by CoinGecko: trending and top pools on Solana, refreshed every 5 minutes.</p>
+  </section>
+
   <section id="funding" data-view="funding">
     <div class="sh"><div><h2>Earn funding</h2><p>Hold a perp on the side that funding pays and hedge the price with the opposite leg. What is left is the funding, minus fees. The risk is the perp leg being liquidated on a sharp move while the hedge stays open. Halley prices that chance before you open, and a guard watches it every minute after.</p></div></div>
     <div class="panel fu">

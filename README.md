@@ -33,6 +33,10 @@ Halley never says where price goes. It prices the one thing that ends a leverage
   with a real pool), side, leverage, term. Liquidation chance, safe leverage, stop and target odds. For coins Pacifica
   lists: open at market or place a limit entry (with the chance it fills), size by risk at the stop, attach take-profit
   and stop, and insure the liquidation in the same flow.
+- **Long-tail radar.** Under the check: the Solana tokens CoinGecko sees trending right now (1h and 24h) and the most
+  traded pools, each priced by the engine on a year of its own candles: the chance of a 20% drop in 24 hours and 7 days
+  (about where a 5x long is liquidated) and of a 20% rise in 7 days (the same for a 5x short). Refreshed every 5
+  minutes; tokens with under 30 days of candles or pools under $100K are left out. One tap opens the check on it.
 - **Earn funding.** Price and open a hedged funding carry, watch each carry's funding, fees, net and liquidation odds.
 - **Pacifica account.** Balance, open orders (cancel), the guard key (turn on, guard every position, revoke), and a
   court on the wallet's real Pacifica trades.
@@ -113,6 +117,7 @@ credited "Data by CoinGecko" where shown.
 | `/onchain/networks/solana/pools/{pool}/ohlcv/minute` (1, 5, 15) | **settlement** of long-tail policies on the pool's own minute candles; the candle that decided it is stored and shown |
 | `/onchain/networks/solana/tokens/{mint}/info`, `/onchain/networks/solana/pools/{pool}` | long-tail check: holders and top-10 share, mint and freeze authority, pool age, 24h trades, what a $10K sale does to the price |
 | `/derivatives/exchanges`, `/derivatives/exchanges/{id}?include_tickers=unexpired` | the coin's perpetuals on the 12 biggest derivatives exchanges: open interest and average funding, next to every position and trade check |
+| `/onchain/networks/solana/trending_pools` (1h, 24h), `/onchain/networks/solana/pools?sort=h24_volume_usd_desc` | the **long-tail radar**: every 5 minutes, the tokens to price, then each token's main pool and daily candles |
 | `/coins/{id}/tickers?depth=true` | order-book depth: dollars that move the price 2% on the coin's ten busiest markets |
 
 ## How Solana is used

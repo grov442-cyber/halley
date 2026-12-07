@@ -948,3 +948,6 @@ body.app .tbl table{min-width:0}
 .facts span:first-child{flex-shrink:0;max-width:50%}
 .facts div{line-height:20px}
 @media (max-width:480px){header .wrap{column-gap:10px}#wallet{padding:0 12px}}
+#radar tr.rd-row{cursor:pointer}#radar tr.rd-row:hover td{background:var(--bg-3)}#radar .up{color:var(--yes)}#radar .down{color:var(--acc-text)}#radar td b{font-weight:500}
+#radar .sh{align-items:flex-end;gap:12px}
+#radar .rd-t{display:flex;align-items:center;gap:8px;min-width:0}#radar .rd-t .small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}

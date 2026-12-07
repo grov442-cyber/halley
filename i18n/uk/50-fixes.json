@@ -101,5 +101,16 @@
  "30d": "30 дн",
  "1h": "1 год",
  "engine": "модель Halley",
- "spot": "поточна"
+ "spot": "поточна",
+ "Long-tail radar": "Радар малих токенів",
+ "The Solana tokens CoinGecko sees trending right now, priced by the Halley engine on a year of their own candles. A 20% drop is about where a 5× long is liquidated, a 20% rise is the same for a 5× short. Tap a token to check a trade on it.": "Токени Solana, які зараз у трендах CoinGecko. Модель Halley оцінює кожен за його власними свічками за рік. Падіння на 20% приблизно ліквідує лонг з плечем 5×, зростання на 20% так само ліквідує шорт. Натисни на токен, щоб перевірити угоду з ним.",
+ "Token": "Токен",
+ "Price": "Ціна",
+ "5× long, 24h": "Лонг 5×, 24 год",
+ "5× long, 7d": "Лонг 5×, 7 дн",
+ "5× short, 7d": "Шорт 5×, 7 дн",
+ "Data by CoinGecko: trending and top pools on Solana, refreshed every 5 minutes.": "Дані CoinGecko: трендові й найактивніші пули Solana, оновлення кожні 5 хвилин.",
+ "The radar fills in a few minutes after a restart.": "Радар заповниться за кілька хвилин після перезапуску.",
+ "Radar is not available right now.": "Радар зараз недоступний.",
+ "updated {0}": "оновлено {0}"
 }

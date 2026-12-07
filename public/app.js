@@ -1684,3 +1684,24 @@ async function acTrade() {
     <div><span>Guard key</span><span>${PAC?.agent ? (PAC.agent.guard ? 'on, every position' : 'on, carries only') : 'off: alerts only'}</span></div></div>
     <div class="tr-act"><a class="btn btn-2" href="#funding">Earn funding</a><a class="btn btn-2" href="#trade">Pacifica account</a><a class="btn btn-2" href="#check">Check and open</a></div>`;
 }
+
+/* long-tail radar: trending Solana tokens from CoinGecko, priced by the engine */
+async function radarLoad() {
+  const body = $('#radarRows'); if (!body) return;
+  try {
+    const r = await api('/api/radar');
+    if (!r.rows?.length) { body.innerHTML = '<tr><td colspan="7" class="t3">The radar fills in a few minutes after a restart.</td></tr>'; return; }
+    const pc = v => v == null ? '—' : (v * 100 < 0.1 ? '<0.1%' : (v * 100).toFixed(1) + '%');
+    const ch = v => v == null ? '—' : `<span class="${v >= 0 ? 'up' : 'down'}">${v >= 0 ? '+' : ''}${v.toFixed(1)}%</span>`;
+    body.innerHTML = r.rows.map((t, i) => `<tr data-i="${i}" class="rd-row"><td><div class="rd-t">${av(t.symbol, t.mint)}<b>${esc(t.symbol)}</b><span class="t3 small">${esc(t.name)}</span></div></td>`
+      + `<td class="r num">${fmtPx(t.price)}</td><td class="r num hide-m">${ch(t.change24h)}</td><td class="r num hide-m">${fmtUsd(t.liquidityUsd)}</td>`
+      + `<td class="r num">${pc(t.long5x.d1)}</td><td class="r num">${pc(t.long5x.d7)}</td><td class="r num">${pc(t.short5x.d7)}</td></tr>`).join('');
+    body.querySelectorAll('tr.rd-row').forEach(tr => tr.addEventListener('click', () => {
+      const t = r.rows[+tr.dataset.i]; CK.asset = t.mint; CK.label = t.symbol; $('#ckQ').value = t.symbol;
+      ['#ckEntry', '#ckStop', '#ckTarget'].forEach(s => $(s).value = ''); runCheck();
+      $('#check').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }));
+    $('#radarAt').textContent = 'updated ' + new Date(r.at).toLocaleTimeString(LOC, { hour: '2-digit', minute: '2-digit' });
+  } catch { body.innerHTML = '<tr><td colspan="7" class="t3">Radar is not available right now.</td></tr>'; }
+}
+if (APP) { radarLoad(); setInterval(() => { if (curView() === 'check') radarLoad(); }, 5 * 60e3); }

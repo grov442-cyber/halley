@@ -166,6 +166,49 @@ async function board() {
 }
 
 
+/* ---------------- long-tail radar: the Solana pools CoinGecko sees trending, priced by the engine ----------------
+   Every 5 minutes: trending pools (1h and 24h) and the most traded pools on Solana from CoinGecko onchain,
+   then for each token its main pool, a year of daily candles and the engine's chance of a 20% move.
+   A 20% drop is roughly where a 5x long is liquidated; a 20% rise is the same for a 5x short. */
+const RADAR_SKIP = new Set(["USDC", "USDT", "SOL", "WSOL", "USD1", "PYUSD", "USDS", "USDG", "JUPSOL", "MSOL", "JITOSOL", "BSOL", "INF", "BNSOL", "CBBTC", "WBTC", "WETH"]);
+let RADAR: { at: string | null; scanned: number; rows: any[] } = { at: null, scanned: 0, rows: [] };
+async function radarTick() {
+  if (!CG_KEY || !ENGINE.url) return;
+  const lists: [string, string][] = [
+    ["/onchain/networks/solana/trending_pools?include=base_token&page=1&duration=1h", "trending 1h"],
+    ["/onchain/networks/solana/trending_pools?include=base_token&page=1&duration=24h", "trending 24h"],
+    ["/onchain/networks/solana/pools?include=base_token&page=1&sort=h24_volume_usd_desc", "top volume"],
+  ];
+  const seen = new Map<string, { mint: string; symbol: string; name: string; tag: string; volume24h: number }>();
+  let scanned = 0;
+  for (const [path, tag] of lists) {
+    let j: any; try { j = await cg(path); } catch { continue; }
+    for (const pool of j.data ?? []) {
+      scanned++;
+      const a = pool.attributes ?? {};
+      const tok = (j.included ?? []).find((x: any) => x.id === pool.relationships?.base_token?.data?.id)?.attributes;
+      if (!tok?.address || seen.has(tok.address) || RADAR_SKIP.has(String(tok.symbol ?? "").toUpperCase())) continue;
+      if (Number(a.reserve_in_usd) < 100e3 || Number(a.volume_usd?.h24) < 250e3) continue;
+      seen.set(tok.address, { mint: tok.address, symbol: tok.symbol, name: tok.name, tag, volume24h: Number(a.volume_usd?.h24) });
+    }
+  }
+  const rows: any[] = [];
+  for (const c of [...seen.values()].slice(0, 24)) {
+    try {
+      const t = await tokenInfo(c.mint);
+      const down = await odds(c.mint, Number((t.price * 0.8).toPrecision(6)), 1);
+      const down7 = await odds(c.mint, Number((t.price * 0.8).toPrecision(6)), 7);
+      const up7 = await odds(c.mint, Number((t.price * 1.2).toPrecision(6)), 7);
+      rows.push({ mint: c.mint, symbol: t.symbol, name: t.name, tag: c.tag, price: t.price, change24h: t.change24h,
+        liquidityUsd: t.liquidityUsd, volume24h: c.volume24h, days: down.history?.length ? (await dailyCloses(t)).length : null,
+        long5x: { d1: down.below, d7: down7.below }, short5x: { d7: up7.above } });
+    } catch { /* new tokens without 30 days of candles are skipped, not guessed */ }
+  }
+  if (rows.length) RADAR = { at: new Date().toISOString(), scanned, rows };
+}
+setTimeout(() => radarTick().catch(e => console.error("radar", e?.message)), 20e3);
+setInterval(() => radarTick().catch(e => console.error("radar", e?.message)), 5 * 60e3);
+
 /* ---------------- sign in with a Solana wallet ---------------- */
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 function b58decode(s: string): Buffer {
@@ -1726,6 +1769,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
     }
     case "/api/token": return send(res, 200, await tokenInfo(q.get("mint") ?? ""), { "cache-control": "public, max-age=60" });
     case "/api/odds": return send(res, 200, await odds(q.get("mint") ?? "", Number(q.get("strike")), Number(q.get("days"))));
+    case "/api/radar": return send(res, 200, RADAR, { "cache-control": "public, max-age=60" });
     case "/api/board": return send(res, 200, await board(), { "cache-control": "public, max-age=60" });
     case "/api/markets": {
       if (req.method === "POST") { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await openMarket(me, await body(req))); }
