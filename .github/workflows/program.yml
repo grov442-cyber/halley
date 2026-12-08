@@ -27,7 +27,7 @@ jobs:
       - name: Rule tests (host)
         run: cargo test -p halley --lib
       - name: Build the program (SBF)
-        run: cargo build-sbf --manifest-path programs/halley/Cargo.toml
+        run: cargo build-sbf --tools-version v1.51 --manifest-path programs/halley/Cargo.toml
       - name: Dump pm-AMM and Metaplex token metadata from devnet
         run: |
           mkdir -p programs/halley/tests/fixtures
