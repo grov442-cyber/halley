@@ -68,7 +68,7 @@
  "Unlink": "Відв'язати",
  "Website": "Сайт",
  "Welcome to": "Вітаємо в",
- "Insure {0}": "Застрахувати на {0}",
+ "Insure {0}": "Застрахувати {0}",
  "{0} · Halley engine": "{0} · модель Halley",
  "{0}Insure the liquidation": "{0}Застрахувати від ліквідації",
  "{0}Insure this position": "{0}Застрахувати позицію",
@@ -122,5 +122,6 @@
  "Touched {0}": "Зачеплено {0}",
  "cover pays {0} mUSDC · net +{1}": "страховка виплатить {0} mUSDC · чисто +{1}",
  "Not touched": "Не зачеплено",
- "you lose {0} mUSDC, the trade runs on": "ви втрачаєте {0} mUSDC, угода триває"
+ "you lose {0} mUSDC, the trade runs on": "ви втрачаєте {0} mUSDC, угода триває",
+ "The market closes in a few minutes: new buys are off.": "Ринок закривається за кілька хвилин: нові покупки вимкнено."
 }

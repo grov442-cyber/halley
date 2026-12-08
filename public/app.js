@@ -437,9 +437,11 @@ const b58 = u8 => { let n = 0n; for (const x of u8) n = n * 256n + BigInt(x); le
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const MERR = { sign_in: 'Connect a wallet first.', market_limit: 'You opened 5 markets today. Try again tomorrow.', market_limit_global: 'Daily market limit reached. Try again tomorrow.',
   maker_needs_sol: 'The market maker is refilling devnet SOL. Try again in a few minutes.', maker_needs_usdc: 'The market maker is refilling test USDC. Try again in a minute.',
-  chain_not_configured: 'Markets are not switched on yet.', market_closed: 'This market is closed.', touched: 'The level is already touched: cover is no longer sold on this market.', bad_amount: 'Amount between 0.1 and 500 mUSDC.', expired: 'Took too long. Try again.',
+  chain_not_configured: 'Markets are not switched on yet.', market_closed: 'This market is closed.', touched: 'The level is already touched: cover is no longer sold on this market.', closing: 'The market closes in a few minutes: new buys are off.', bad_amount: 'Amount between 0.1 and 500 mUSDC.', expired: 'Took too long. Try again.',
   tx_failed: 'The transaction failed on chain. Try again.', price_moved: 'The price moved. Try again.', insufficient_funds: 'Not enough test funds. Use Get test mUSDC in the wallet menu.', faucet_wait: 'Test funds: one claim per hour. Try a bit later.', not_resolved: 'Not settled yet.' };
 const mErr = e => MERR[e.code] || ERR[e.code] || errText(e);
+MERR.cover_full = 'You already hold cover for this position\'s full margin.';
+const overCover = d => { const a = $('#mkAmt'); if (a && d?.maxAmount) a.value = d.maxAmount.toFixed(2); return `This policy covers ${(+d?.coverUsdc || 0).toFixed(2)} mUSDC of margin. Up to ${(+d?.maxAmount || 0).toFixed(2)} mUSDC more fits: the amount is set to that.`; };
 
 /* guest wallet: an Ed25519 key made in this browser (devnet only, test funds) */
 async function guestKey() {
@@ -530,6 +532,7 @@ const mClose = () => { $('#mscrim').classList.remove('on'); $('#mscrim').setAttr
 $('#mkx').onclick = mClose; $('#mscrim').addEventListener('click', ev => { if (ev.target.id === 'mscrim') mClose(); });
 addEventListener('keydown', ev => { if (ev.key === 'Escape' && MV) mClose(); });
 const blinkUrl = pda => `https://dial.to/?action=${encodeURIComponent('solana-action:' + location.origin + '/api/actions/m/' + pda)}&cluster=devnet`;
+window.openMarketView = (...x) => openMarketView(...x);
 async function openMarketView(pda, pre) {
   MV = pre ?? null; mOpen(); history.replaceState(null, '', '/m/' + pda);
   if (pre) renderMV();
@@ -588,7 +591,7 @@ async function trade(action) {
     await refreshBal(); MV = await api('/api/market?pda=' + MV.pda); renderMV(); loadLive(); loadAccount();
     const q = $('#mkQuote'); if (q) q.innerHTML = `<a href="https://solscan.io/tx/${r.signature}?cluster=devnet" target="_blank" rel="noopener">View transaction</a>`;
   } catch (e) {
-    const msg = e.code === 'no_signer' ? 'Reconnect your wallet to sign.' : /reject/i.test(e.message) ? 'Rejected in the wallet.' : mErr(e);
+    const msg = e.code === 'no_signer' ? 'Reconnect your wallet to sign.' : /reject/i.test(e.message) ? 'Rejected in the wallet.' : e.code === 'over_cover' ? overCover(e.data) : mErr(e);
     $('#mkErr').textContent = msg; $('#mkErr').classList.remove('hidden');
     if (e.code === 'no_signer') { mClose(); openModal(); }
   } finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = was; } }
@@ -784,7 +787,7 @@ async function loadPositions(addr) {
   addr = addr.trim(); if (!addr) return;
   $('#posAddr').value = addr; history.replaceState(null, '', '?w=' + encodeURIComponent(addr) + '#positions');
   $('#posOut').innerHTML = '<div class="panel pos-msg t3">Reading positions and pricing each one…</div>';
-  try { POS.res = await api('/api/positions?address=' + encodeURIComponent(addr)); POS.pick = {}; renderPositions(); }
+  try { POS.res = await api('/api/positions?address=' + encodeURIComponent(addr)); POS.pick = {}; renderPositions(); insFromLink(); }
   catch (e) { $('#posOut').innerHTML = `<div class="panel pos-msg">${esc(POSERR[e.code] || mErr(e))}</div>`; }
 }
 function renderPositions() {
@@ -817,7 +820,7 @@ function posCard(p, i) {
   const ins = pol ? `<div class="pc-ins"><div><b>Insure the liquidation</b>
       <p class="t3">Pays if ${esc(p.coin)} touches ${fmtPx(pol.barrier ?? L.price)} in the next ${hrsText(h)}${pol.barrier && Math.abs(pol.barrier / L.price - 1) > .0005 ? ', where fees will have moved your liquidation by then' : ''}. Covering your full ${fmtUsd(pol.payoutUsdc)} margin costs about <b class="num">${pol.costUsdc != null ? fmtUsd(pol.costUsdc) : '—'}</b> (${pol.fair == null ? 'the level is beyond the model range' : pctS(pol.fair) + ' chance + 2% fee'}). On devnet you buy test cover in mUSDC.</p></div>
       <div class="pc-terms" role="group" aria-label="Policy term">${terms}</div>
-      <label class="amt"><span>Cover</span><input id="pcCov${i}" type="number" min="1" max="50" step="1" value="20" inputmode="decimal"><span class="t3">mUSDC</span></label>
+      <label class="amt"><span>Cover</span><input id="pcCov${i}" type="number" min="1" max="${covMax(p)}" step="1" value="${covMax(p)}" inputmode="decimal"><span class="t3">mUSDC</span></label>
       <button class="btn btn-acc pc-buy" data-i="${i}" type="button" ${pol.fair == null || pol.fair < .01 ? 'disabled' : ''}>${pol.fair == null ? 'Too far to price' : pol.fair < .01 ? 'Under 1%: not worth it' : 'Insure ' + hrsText(h)}</button></div>` : '';
   return `<div class="panel pc">${head}
     <div class="pc-m"><div><span class="k">Mark</span><b class="num">${fmtPx(p.mark)}</b></div><div><span class="k">Liquidation</span><b class="num">${fmtPx(L.price)}</b><small class="t3 num">${(L.distance * 100).toFixed(1)}% away</small></div>
@@ -835,18 +838,30 @@ function carryNote(p) {
   if (M) out.push(`<div><span class="k">Market</span><span>${esc(p.coin)} perps on ${M.venues} venues hold <b class="num">${fmtUsd(M.openInterestUsd)}</b> open interest${M.fundingAvgPct != null ? `; funding averages <b class="num">${M.fundingAvgPct.toFixed(4)}%</b>, ${M.longsPay ? 'longs pay shorts' : 'shorts pay longs'}` : ''}. <span class="t3">Data by CoinGecko</span></span></div>`);
   return out.length ? `<div class="pc-carry">${out.join('')}</div>` : '';
 }
+/* cover is sized to the position: the margin by default and at most (the server holds the YES bought to it too) */
+const covMax = p => Math.max(1, Math.floor(p.collateralUsd || 1));   // whole mUSDC, never over the margin the server caps at
+const covBuy = (cover, price) => Math.max(.1, Math.min(500, Math.floor(cover * Math.max(.01, price) / .98 * 100) / 100));   // YES out ≤ amount·0.98/price, so this never buys past the cover
 async function insurePosition(i, b) {
   const p = POS.res.positions[i], h = POS.pick[i] ?? defTerm(p), pol = p.policies.find(x => x.hours === h);
   if (!S.me) return openModal();
-  const cover = Math.max(1, Math.min(50, +$('#pcCov' + i).value || 0));
+  const cover = Math.max(1, Math.min(covMax(p), +$('#pcCov' + i).value || 0));
   b.disabled = true; b.textContent = 'Opening policy…';
   try {
     const m = await api('/api/insure', { method: 'POST', body: JSON.stringify({ asset: p.asset, barrier: p.policies?.find(x => x.hours === h)?.barrier ?? p.liquidation.price, hours: h, mark: p.mark,
-      position: { venue: p.venue, side: p.side, leverage: p.leverage, entry: p.entry, sizeUsd: p.sizeUsd } }) });
+      position: { venue: p.venue, coin: p.coin, wallet: POS.res.address, side: p.side, leverage: p.leverage, entry: p.entry, sizeUsd: p.sizeUsd, collateralUsd: p.collateralUsd } }) });
     loadLive(); await openMarketView(m.pda, m);
-    const amt = $('#mkAmt'); if (amt) { amt.value = Math.max(1, Math.ceil(cover * Math.max(.01, pol.fair) / .98 * 1.05 * 100) / 100).toFixed(2); await trade('buyYes'); }
+    const amt = $('#mkAmt'); if (amt) { amt.value = covBuy(cover, MV?.crowd ?? m.crowd ?? pol.fair).toFixed(2); await trade('buyYes'); }
   } catch (e) { toast(POSERR[e.code] || ckErr(e)); }
   finally { b.disabled = false; b.textContent = 'Insure ' + hrsText(h); }
+}
+/* from a Telegram risk alert: ?w=…&ins=COIN&side=…&venue=… opens that position with the cover set to its margin */
+let INS = params.get('ins') ? { coin: params.get('ins').toUpperCase(), side: params.get('side'), venue: params.get('venue') } : null;
+function insFromLink() {
+  if (!INS) return; const L = INS; INS = null;
+  const i = POS.res.positions.findIndex(p => String(p.coin).toUpperCase() === L.coin && (!L.side || p.side === L.side) && (!L.venue || p.venue === L.venue));
+  const b = $(`.pc .pc-buy[data-i="${i}"]`);
+  if (i < 0 || !b || b.disabled) return toast(`No cover to buy on ${L.coin} right now.`);
+  b.closest('.pc').scrollIntoView({ block: 'center', behavior: 'smooth' }); b.focus();
 }
 $('#posForm').addEventListener('submit', ev => { ev.preventDefault(); loadPositions($('#posAddr').value); });
 $('#posMine').addEventListener('click', () => S.me && loadPositions(S.me));

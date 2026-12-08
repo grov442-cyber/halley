@@ -1,0 +1,8 @@
+{
+ "Insure {0} год": "Застрахувати на {0} год",
+ "Insure {0} дн": "Застрахувати на {0} дн",
+ "You already hold cover for this position's full margin.": "У тебе вже є страховка на всю маржу цієї позиції.",
+ "This policy covers {0} mUSDC of margin. Up to {1} mUSDC more fits: the amount is set to that.": "Ця страховка покриває {0} mUSDC маржі. Можна докупити ще до {1} mUSDC: суму змінено на цю.",
+ "No cover to buy on {0} right now.": "Зараз для {0} немає страховки, яку можна купити.",
+ "Insure {0} {1} for {2}: {3} mUSDC of cover for about {4} mUSDC?": "Застрахувати {1} {0} на {2}: покриття {3} mUSDC приблизно за {4} mUSDC?"
+}

@@ -139,6 +139,21 @@ credited "Data by CoinGecko" where shown.
   1-minute candles or price, points checked) and a link to the resolve transaction on Solana.
 - **Both outcomes before you pay.** The insurance ticket shows what happens if the liquidation price is touched
   (cover pays, net result) and if it is not (the premium is the whole loss).
+- **Pre-close freeze.** No new buys in the last 5 minutes of a market (the last minute for markets of an hour or
+  less), so nobody buys cover when the outcome is all but known.
+- **Daily cover ladder.** Every day Halley keeps ready-made touch markets on SOL, BTC and ETH at ±5, ±10 and ±15%
+  from the price, all closing at the same 16:00 UTC. A trader buys cover in one click without opening a market; the
+  ladder refreshes every hour and its markets settle and pay like any other policy.
+- **Cover sized to the position.** Cover defaults to the margin of the real position, and the server caps it: a
+  wallet cannot insure more than its margin on a policy (`over_cover`), on the site or through a Blink.
+- **One tap from Telegram.** When the bot or the account watch sees the liquidation chance jump, the alert carries an
+  Insure button that opens the mini app with the coin, side and venue filled in; the wallet confirms and signs.
+- **Underwriter pools.** Anyone can deposit test mUSDC into a policy's pool and earn the premium cover sells for,
+  carrying the payout if the level is touched. Each user sees their share, its value now and what it pays if YES or
+  NO, and can withdraw at any time (the pool's YES and NO pairs are redeemed to mUSDC in the same transaction).
+  Deposits close once the level is touched or 30 minutes before the close. Fees for new wallets are sponsored.
+- **Premium load.** Every policy opens at the engine's fair price plus a load (1.5 points, at most a quarter of the
+  fair price), so underwriters are paid for the risk they carry. The fair price is still stored and shown.
 - **Pacifica** (perps on Solana, testnet): open a position from the trade check, cut it to the safe size, add
   margin or close it, without leaving Halley. See "Act on Pacifica" below.
 - **Blinks** (Solana Actions): every policy and market is a Blink, so cover can be bought or sold from X, Telegram
@@ -318,7 +333,8 @@ guest wallet and SIWS sign-in, pm-AMM policies, trading, sponsored fees, settlem
 Blinks, positions from Jupiter Perps, Pacifica and Hyperliquid, opening and managing Pacifica and Hyperliquid positions from Halley (market and
 limit entries, size by risk, take-profit and stop, insured trades), the funding carry with its guard, the guard key
 and actions from Telegram alerts, the court on real trades, the trade check, insurance from a live position, selling
-cover, the account with alerts, the Telegram bot and mini app, the court, the two public tests of accuracy, and the
+cover, close on touch and the pre-close freeze, the daily cover ladder, cover capped at the position's margin, one-tap
+insure from Telegram alerts, underwriter pools with a premium load, the account with alerts, the Telegram bot and mini app, the court, the two public tests of accuracy, and the
 Ukrainian version of the site, the account and the mini app. Not
 built during the hackathon: the closed risk engine.
 

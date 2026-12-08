@@ -7,6 +7,8 @@ import { createHmac, createPublicKey, randomBytes, timingSafeEqual, verify as ed
 import { extname, join, normalize } from "node:path";
 import { createRequire } from "node:module";
 import { q, migrate, pool } from "./db.ts";
+import { initLadder } from "./ladder.ts";
+import { initLp, seedWithLoad } from "./lp.ts";
 const chain = createRequire(import.meta.url)("./chain.cjs");
 const venues = createRequire(import.meta.url)("./positions.cjs");
 const pac = createRequire(import.meta.url)("./pacifica.cjs");
@@ -443,7 +445,7 @@ async function checkTrade(b: any) {
       history: s.measured ? { n: s.measured.n, targetHit: s.measured.targetHit ?? null, stopHit: s.measured.stopHit ?? null, expectancyR: s.measured.expectancyR ?? null } : null })) : [],
     depth, tail, market,
     insurance: { barrier: risk.liquidationPrice, dir: side === "long" ? "below" : "above", fair: risk.touch,
-      seedBps: Math.max(100, Math.min(9900, Math.round(risk.touch * 10000))) },
+      seedBps: seedWithLoad(risk.touch) },
   };
 }
 
@@ -1324,6 +1326,9 @@ async function listMarkets(status: string, mine: string | null) {
   const st = status === "settled" ? new Map() : await chainState(rows.map((r: any) => r.pda));
   return rows.map((r: any) => publicMarket(r, st.get(r.pda)));
 }
+const LP_DEPS = () => ({ q, getMarket, HttpError, cache });
+let LPI: any = null;
+const LP = () => (LPI ??= initLp(LP_DEPS()));
 async function getMarket(pda: string) {
   if (!PDA.test(pda)) throw new HttpError(400, "bad_market");
   const [r] = await q(`select m.*, (select count(*) from trades t where t.pda = m.pda) as trades from markets m where pda = $1`, [pda]);
@@ -1337,7 +1342,7 @@ async function openMarket(creator: string, b: any) {
   if (!Number.isInteger(days) || days < 1 || days > 30) throw new HttpError(400, "bad_days");
   const [{ n: mineToday }] = await q(`select count(*)::int n from markets where creator = $1 and created_at > now() - interval '1 day'`, [creator]);
   if (mineToday >= PER_WALLET_DAY) throw new HttpError(429, "market_limit");
-  const [{ n: allToday }] = await q(`select count(*)::int n from markets where created_at > now() - interval '1 day'`);
+  const [{ n: allToday }] = await q(`select count(*)::int n from markets where created_at > now() - interval '1 day' and ladder is null`);
   if (allToday >= GLOBAL_DAY) throw new HttpError(429, "market_limit_global");
   const o: any = await odds(mint, strike, days);          // priced here, never trusted from the browser
   const fair = dir === "above" ? o.above : o.below;
@@ -1370,7 +1375,7 @@ async function openInsurance(creator: string, b: any) {
   const c: any = await checkTrade(b);
   const [{ n: mineToday }] = await q(`select count(*)::int n from markets where creator = $1 and created_at > now() - interval '1 day'`, [creator]);
   if (mineToday >= PER_WALLET_DAY) throw new HttpError(429, "market_limit");
-  const [{ n: allToday }] = await q(`select count(*)::int n from markets where created_at > now() - interval '1 day'`);
+  const [{ n: allToday }] = await q(`select count(*)::int n from markets where created_at > now() - interval '1 day' and ladder is null`);
   if (allToday >= GLOBAL_DAY) throw new HttpError(429, "market_limit_global");
   if (c.asset.liquidityUsd != null && !c.asset.engine && c.asset.liquidityUsd < 100_000) throw new HttpError(422, "pool_too_thin");
   if (c.tail) await issuerGuard(c.asset.key);
@@ -1408,13 +1413,14 @@ async function openPolicy(creator: string, b: any) {
   const dir = barrier < spot ? "below" : "above", days = hours / 24;
   const [{ n: mineToday }] = await q(`select count(*)::int n from markets where creator = $1 and created_at > now() - interval '1 day'`, [creator]);
   if (mineToday >= PER_WALLET_DAY) throw new HttpError(429, "market_limit");
-  const [{ n: allToday }] = await q(`select count(*)::int n from markets where created_at > now() - interval '1 day'`);
+  const [{ n: allToday }] = await q(`select count(*)::int n from markets where created_at > now() - interval '1 day' and ladder is null`);
   if (allToday >= GLOBAL_DAY) throw new HttpError(429, "market_limit_global");
   const dup = await q(`select pda from markets where kind = 'touch' and mint = $1 and dir = $2 and abs(strike - $3) / $3 < 0.002 and days = $4
     and settled_at is null and created_at > now() - interval '1 hour'`, [a.key, dir, barrier, days]);
   if (dup.length) return getMarket(dup[0].pda);
+  const position = b.position && typeof b.position === "object" ? await policyPosition(b.position) : null;
   const t = await touchOf(a, barrier, hours);                     // priced here, never trusted from the browser
-  const seedBps = Math.max(100, Math.min(9900, Math.round(t.p * 10000)));
+  const seedBps = seedWithLoad(t.p);              // fair price plus the premium load
   const b0 = await chain.builderStatus();
   if (!b0.configured) throw new HttpError(503, "chain_not_configured");
   if (b0.sol < 0.06) throw new HttpError(503, "maker_needs_sol");
@@ -1422,14 +1428,37 @@ async function openPolicy(creator: string, b: any) {
   const durationSecs = hours * 3600, end = new Date(Date.now() + durationSecs * 1000);
   const question = touchQuestion(a.symbol, barrier, end);
   const r = await chain.createMarket({ name: question, durationSecs, initialPriceBps: seedBps, depositUsdc: MARKET_LIQUIDITY });
-  const position = b.position && typeof b.position === "object" ? { venue: String(b.position.venue ?? "").slice(0, 20), side: b.position.side === "short" ? "short" : "long",
-    leverage: Number(b.position.leverage) || null, entry: Number(b.position.entry) || null, sizeUsd: Number(b.position.sizeUsd) || null } : null;
   await q(`insert into markets (market_id, pda, mint, symbol, question, dir, strike, spot, days, fair, seed_bps, source, coverage80, liquidity_usdc, creator, tx, end_at, kind, position)
     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'touch',$18)`,
     [r.marketId, r.pda, a.key, a.symbol, question, dir, barrier, spot, days, t.p, seedBps, t.source, null, MARKET_LIQUIDITY, creator, r.signature, end,
      position ? JSON.stringify(position) : null]);
   chain.topUpBuilder().catch(() => {});
   return getMarket(r.pda);
+}
+
+/** The position a policy insures. With the wallet given, its margin is read again from the venue (the cached positions
+    report); a margin only the browser vouches for is held to COVER_UNVERIFIED. The wallet is not stored: markets are public. */
+const COVER_UNVERIFIED = 50;
+async function policyPosition(p: any) {
+  const w = String(p.wallet ?? "").trim(), coin = String(p.coin ?? "").toUpperCase().slice(0, 20), side = p.side === "short" ? "short" : "long", venue = String(p.venue ?? "").slice(0, 20);
+  const live = w && coin ? (await report(w).catch(() => null))?.positions?.find((x: any) => String(x.coin).toUpperCase() === coin && x.side === side && (!venue || x.venue === venue)) : null;
+  const coll = Number(live?.collateralUsd) > 0 ? Number(live.collateralUsd) : Math.min(COVER_UNVERIFIED, Number(p.collateralUsd) || COVER_UNVERIFIED);
+  return { venue, side, coin: coin || null, leverage: Number(p.leverage) || null, entry: Number(p.entry) || null,
+    sizeUsd: Number(p.sizeUsd) || null, collateralUsd: Number(coll.toFixed(2)), verified: Boolean(live) };
+}
+/** Cover is sized to the position it insures: on a market with a position, one wallet's YES can't pay out more than that
+    position's margin. YES out <= amount * 0.98 / price (2% fee in, the price only rises as you buy), so maxAmount can't buy
+    past the cap. A newer prepared buy replaces the wallet's earlier unsigned ones, so two quotes can't double the cover.
+    Call from prepareTrade before the build: await coverCheck(m, user, action, amount); */
+async function coverCheck(m: any, user: string, action: string, amount: number) {
+  if (action !== "buyYes" || !m?.position) return;
+  const P = m.position, cap = Number(P.collateralUsd) > 0 ? Number(P.collateralUsd) : Math.min(COVER_UNVERIFIED, Number(P.sizeUsd) / Number(P.leverage) || COVER_UNVERIFIED);
+  for (const [k, v] of pending) if (v.user === user && v.pda === m.pda && v.action === "buyYes") pending.delete(k);
+  const [{ y }] = await q(`select coalesce(sum(case when action = 'buyYes' then coalesce(shares, 0) when action = 'sellYes' then -coalesce(amount, 0) else 0 end), 0)::float8 y
+    from trades where pda = $1 and wallet = $2`, [m.pda, user]);
+  const held = Math.max(0, Number(y)), price = Math.min(1, Math.max(0.01, Number(m.crowd ?? m.fair) || 0.01));
+  const maxAmount = Math.floor(Math.max(0, cap - held) * price / 0.98 * 100) / 100;
+  if (amount > maxAmount) throw Object.assign(new HttpError(422, maxAmount >= 0.1 ? "over_cover" : "cover_full"), { extra: { maxAmount, coverUsdc: cap, heldYes: Number(held.toFixed(2)) } });
 }
 
 /* trades: we build the transaction, the wallet signs, we relay only what we built */
@@ -1456,6 +1485,8 @@ async function prepareTrade(user: string, b: any) {
   const m = await getMarket(pda);
   if (action !== "claim" && (m.settledAt || m.resolvedOnChain)) throw new HttpError(409, "market_closed");
   if (m.touchedAt && (action === "buyYes" || action === "buyNo")) throw new HttpError(409, "touched");
+  if ((action === "buyYes" || action === "buyNo") && closingSoon(m)) throw new HttpError(409, "closing");
+  await coverCheck(m, user, action, amount);
   const [{ n: today }] = await q(`select count(*)::int n from trades where wallet = $1 and at > now() - interval '1 day'`, [user]);
   const t = await chain.buildTrade(user, pda, action, amount, { sponsor: today < 40 });
   const ref = randomBytes(12).toString("hex");
@@ -1689,6 +1720,8 @@ async function actionPost(req: IncomingMessage, url: URL, pda: string) {
   const m = await getMarket(pda);
   if (m.settledAt || m.resolvedOnChain) throw new HttpError(409, "market_closed");
   if (m.touchedAt) throw new HttpError(409, "touched");
+  if (closingSoon(m)) throw new HttpError(409, "closing");
+  await coverCheck(m, b.account, url.searchParams.get("action") ?? "", Number(url.searchParams.get("amount")));
   const action = url.searchParams.get("action") ?? "", amount = Number(url.searchParams.get("amount"));
   if (!["buyYes", "buyNo"].includes(action)) throw new HttpError(400, "bad_action");
   const t = await chain.buildTrade(b.account, pda, action, amount);
@@ -1847,6 +1880,10 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
       if (w && !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)) throw new HttpError(400, "bad_wallet");
       return send(res, 200, await cached("court:" + (w || "all"), 30e3, () => court(w || null)));
     }
+    case "/api/lp": { const w = String(q.get("wallet") ?? sessionOf(req) ?? ""); return send(res, 200, await LP().lpList(w), { "cache-control": "no-store" }); }
+    case "/api/lp/prepare": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await LP().lpPrepare(me, await body(req))); }
+    case "/api/lp/submit": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await LP().lpSubmit(me, await body(req))); }
+    case "/api/ladder": return send(res, 200, await ladder.api(), { "cache-control": "public, max-age=30" });
     case "/api/record": return send(res, 200, await cached("record", 60e3, record), { "cache-control": "public, max-age=60" });
     case "/api/quality": {
       const r: any = await cached("quality", 5 * 60e3, quality);
@@ -2031,8 +2068,11 @@ async function tg(method: string, body: any = {}, timeoutMs = 15e3) {
   return j.result;
 }
 const openBtn = (text: string, w?: string) => ({ inline_keyboard: [[{ text, web_app: { url: APP_URL(w) } }]] });
-const say = (chat: number | string, text: string, w?: string, lang?: string | null) => tg("sendMessage", { chat_id: chat, text: tl(lang, text), parse_mode: "HTML",
-  disable_web_page_preview: true, reply_markup: openBtn(tl(lang, w ? "Open wallet in Halley" : "Open Halley"), w) });
+const say = (chat: number | string, text: string, w?: string, lang?: string | null, rows: any[][] = []) => tg("sendMessage", { chat_id: chat, text: tl(lang, text), parse_mode: "HTML",
+  disable_web_page_preview: true, reply_markup: { inline_keyboard: [...rows.map(r => r.map(b => ({ ...b, text: tl(lang, b.text) }))), ...openBtn(tl(lang, w ? "Open wallet in Halley" : "Open Halley"), w).inline_keyboard] } });
+/** One tap from a risk alert to cover: opens the app on this position, cover set to its margin, ready to confirm. */
+const insureBtn = (w: string, p?: any) => p?.coin && p.collateralUsd > 0 && p.policies?.some((x: any) => x.fair != null && x.fair >= 0.01)
+  ? [{ text: `Insure ${p.coin}`, web_app: { url: `${APP_URL(w)}&ins=${encodeURIComponent(p.coin)}&side=${p.side}&venue=${encodeURIComponent(p.venue ?? "")}` } }] : [];
 const hx = (s: string) => String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" } as any)[c]);
 const px = (v: number) => !Number.isFinite(v) ? "—" : v >= 1000 ? "$" + Math.round(v).toLocaleString("en") : v >= 1 ? "$" + v.toFixed(2) : "$" + v.toPrecision(3);
 const usd0 = (v: number) => "$" + Math.round(v).toLocaleString("en");
@@ -2183,18 +2223,18 @@ async function watchTick() {
       if (!s.alerts || quietNow(s)) continue;
       let r: any;
       try { r = await report(w.address); } catch { continue; }
-      const prev = w.state ?? {}, now = stateOf(r), msgs: string[] = [], k = HZ.indexOf(s.horizon);
+      const prev = w.state ?? {}, now = stateOf(r), msgs: string[] = [], ins: any[][] = [], k = HZ.indexOf(s.horizon);
       const tOf = (x: any) => Array.isArray(x?.t) ? x.t[k] : x?.t24 ?? null;
       for (const p of r.positions) {
         const key = posKey(p), was = prev[key], t = tOf(now[key]);
         if (!was) { if (s.openClose) msgs.push(`<b>New position</b>\n${posLine(p, s.horizon)}${planLine(p)}`); continue; }
         if (now[key].past && !was.past) { msgs.push(`<b>At or past liquidation</b>\n${posLine(p, s.horizon)}`); continue; }
         const lv = levelOf(t, s.thresholds), lw = levelOf(tOf(was), s.thresholds);
-        if (lv > lw) msgs.push(`<b>Risk up</b>: chance of liquidation in ${hzName(s.horizon)}: ${pc(tOf(was))} → <b>${pc(t)}</b>\n${posLine(p, s.horizon)}${planLine(p)}`);
+        if (lv > lw) { msgs.push(`<b>Risk up</b>: chance of liquidation in ${hzName(s.horizon)}: ${pc(tOf(was))} → <b>${pc(t)}</b>\n${posLine(p, s.horizon)}${planLine(p)}`); const b = insureBtn(w.address, p); if (b.length && ins.length < 3) ins.push(b); }
         else if (s.riskDown && lv === 0 && lw > 0) msgs.push(`<b>Risk down</b> under ${s.thresholds[0]}%\n${posLine(p, s.horizon)}`);
       }
       if (s.openClose) for (const key of Object.keys(prev)) if (!now[key]) msgs.push(`<b>Closed or liquidated</b>: ${hx(prev[key].name)}`);
-      if (msgs.length) await say(w.chat_id, `${hx(shortA(w.address))}\n\n${msgs.join("\n\n")}`, w.address, w.lang).catch(e => console.error("tg alert", e?.message));
+      if (msgs.length) await say(w.chat_id, `${hx(shortA(w.address))}\n\n${msgs.join("\n\n")}`, w.address, w.lang, ins).catch(e => console.error("tg alert", e?.message));
       await q(`update watches set checked_at = now(), state = $2 where id = $1`, [w.id, JSON.stringify(now)]);
     }
   } finally { watching = false; }
@@ -2448,13 +2488,13 @@ async function acctRow(owner: string) {
   return a;
 }
 const plain = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
-/** One alert: into the feed always; to Telegram when the wallet linked it and kept Telegram on. `buttons` act from the alert. */
+/** One alert: into the feed always; to Telegram when the wallet linked it and kept Telegram on. `buttons` act from the alert (a row, or a list of rows). */
 async function alertOwner(owner: string, kind: string, html: string, address?: string, buttons?: any[]) {
   await q(`insert into alerts (owner, kind, address, text) values ($1,$2,$3,$4)`, [owner, kind, address ?? null, plain(html).slice(0, 2000)]);
   const [a] = await q(`select a.tg_user, a.settings, coalesce(a.lang, u.lang) lang from accounts a left join tg_users u on u.user_id = a.tg_user where a.address = $1`, [owner]);
   if (TG && a?.tg_user && (a.settings?.telegram ?? true)) {
     const L = a.lang, bt = (b: any) => ({ ...b, text: tl(L, b.text) });
-    const rows = [...(buttons?.length ? [buttons.map(bt)] : []), [{ text: tl(L, address ? "Open wallet in Halley" : "Open Halley"), web_app: { url: APP_URL(address) } }]];
+    const rows = [...(buttons?.length ? (Array.isArray(buttons[0]) ? buttons : [buttons]).map((r: any[]) => r.map(bt)) : []), [{ text: tl(L, address ? "Open wallet in Halley" : "Open Halley"), web_app: { url: APP_URL(address) } }]];
     await tg("sendMessage", { chat_id: a.tg_user, text: tl(L, html), parse_mode: "HTML", disable_web_page_preview: true, reply_markup: { inline_keyboard: rows } })
       .catch(e => console.error("tg acct", e?.message));
   }
@@ -2696,7 +2736,10 @@ async function acctWatchTick() {
       let r: any;
       try { r = await report(w.address); } catch { continue; }
       const { now, msgs } = diffAlerts(w.state ?? {}, r, s);
-      if (s.alerts && !quietNow(s)) for (const m of msgs) await alertOwner(w.owner, m.kind, `${hx(shortA(w.address))}\n${m.html}`, w.address, await actButtons(w.owner, w.address, m.p));
+      if (s.alerts && !quietNow(s)) for (const m of msgs) {
+        const act = await actButtons(w.owner, w.address, m.p), ins = m.kind === "up" ? insureBtn(w.address, m.p) : [];
+        await alertOwner(w.owner, m.kind, `${hx(shortA(w.address))}\n${m.html}`, w.address, [act ?? [], ins].filter(r => r.length));
+      }
       await q(`update acct_watches set checked_at = now(), state = $2 where id = $1`, [w.id, JSON.stringify(now)]);
     }
   } finally { acctWatching = false; }
@@ -2717,6 +2760,8 @@ async function alertSettled(m: any, yes: boolean, price: number) {
 /* close on touch: a policy whose level is touched pays YES at the close for sure. From that minute Halley stops
    selling cover on it and withdraws its liquidity, so nobody buys a known winner at the old price. Same rule as the
    settlement: the live CoinGecko price, or the CoinGecko low/high of the period so far. */
+/* last minutes before the close: the price is nearly known, so no new buys (1 minute on the 10-minute demo, 5 otherwise) */
+const closingSoon = (m: any) => +new Date(m.endAt) - Date.now() < ((+new Date(m.endAt) - +new Date(m.createdAt)) > 3600e3 ? 300e3 : 60e3);
 let touchBusy = false;
 async function touchWatch() {
   if (!pool || touchBusy) return;
@@ -2776,3 +2821,7 @@ setInterval(() => reclaimDue().catch(e => console.error("reclaim", e?.message)),
 setInterval(() => carryTick().catch(e => console.error("carry", e?.message)), 60e3);    // carries: liquidation chance, funding, fees
 setInterval(() => guardTick().catch(e => console.error("guard", e?.message)), 120e3);
 setInterval(() => hlGuardTick().catch(e => console.error("hl guard", e?.message)), 120e3);   // positions with a guard key
+const ladder = initLadder({ q, chain, assetInfo, touchOf, touchQuestion, chainState, publicMarket, reserve: MARKET_LIQUIDITY });
+setTimeout(() => ladder.tick().catch(e => console.error("ladder", e?.message)), 60e3);           // on startup: today's ladder if missing
+setInterval(() => ladder.tick().catch(e => console.error("ladder", e?.message)), 3600e3);        // hourly: a new ladder each day, missing rungs filled
+setTimeout(() => LP(), 5e3);

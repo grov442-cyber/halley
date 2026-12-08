@@ -1,0 +1,10 @@
+{
+ "Cover ladder": "Драбина страховок",
+ "Shared cover Halley opens every day for SOL, BTC and ETH, 5, 10 and 15% from the price, closing at 16:00 UTC. YES pays 1 mUSDC if the price touches the level before the close. Below the price is cover for longs, above it for shorts. Tap a level to trade it.": "Спільні страховки, які Halley щодня відкриває для SOL, BTC і ETH на відстані 5, 10 і 15% від ціни, із закриттям о 16:00 UTC. ТАК виплачує 1 mUSDC, якщо ціна дійде до рівня до закриття. Рівні нижче ціни страхують лонги, вище — шорти. Натисни на рівень, щоб торгувати ним.",
+ "Cover for longs (price falls)": "Страховка лонгів (ціна падає)",
+ "Cover for shorts (price rises)": "Страховка шортів (ціна росте)",
+ "Each level is one pool for everyone. Under the level: the crowd's price for YES, or Halley's price before the first trade. Settles on the CoinGecko low/high over the period. Solana devnet, test mUSDC.": "Кожен рівень — один пул для всіх. Під рівнем: ціна ТАК від натовпу або ціна Halley до першої угоди. Розрахунок за мінімумом/максимумом CoinGecko за період. Solana devnet, тестові mUSDC.",
+ "closes {0}": "закриття {0}",
+ "Today's ladder is being opened. Check back in a few minutes.": "Сьогоднішня драбина відкривається. Зазирни за кілька хвилин.",
+ "The ladder is not available right now.": "Драбина зараз недоступна."
+}

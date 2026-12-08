@@ -18,7 +18,7 @@ const haptic = k => { try { k === 'ok' ? TG?.HapticFeedback?.notificationOccurre
 async function api(path, opts = {}) {
   const r = await fetch(path, { credentials: 'same-origin', ...opts, headers: { 'content-type': 'application/json', 'x-tg-init': INIT, 'x-lang': document.documentElement.lang || 'en', ...(opts.headers || {}) } });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(j.error || 'error'), { status: r.status, code: j.error });
+  if (!r.ok) throw Object.assign(new Error(j.error || 'error'), { status: r.status, code: j.error, data: j });
   return j;
 }
 const post = (p, b) => api(p, { method: 'POST', body: JSON.stringify(b ?? {}) });
@@ -40,7 +40,7 @@ const ERR = {
   maker_needs_sol: 'Halley is refilling its devnet wallet. Try again in a few minutes.', maker_needs_usdc: 'Halley is refilling its devnet wallet. Try again in a few minutes.',
   insufficient_funds: 'Not enough test funds. Get test mUSDC in Signals → Trading wallet.', faucet_wait: 'Test funds: one claim per hour.', market_closed: 'This market is closed.',
   expired: 'Took too long. Try again.', price_moved: 'The price moved. Try again.', telegram_only: 'Open Halley from Telegram to use signals.', bad_telegram_auth: 'Reopen the app from Telegram.',
-  data_rate_limited: 'Data provider is busy, try again in a minute.', bad_amount: 'Amount between 0.1 and 500 mUSDC.',
+  data_rate_limited: 'Data provider is busy, try again in a minute.', bad_amount: 'Amount between 0.1 and 500 mUSDC.', cover_full: 'You already hold cover for this position\'s full margin.',
 };
 const errText = e => ERR[e.code] || 'Something went wrong. Try again.';
 
@@ -203,10 +203,22 @@ let posSeq = 0;
 async function loadPositions() {
   const a = S.wallet; if (!a) return; const my = ++posSeq;
   $('#posOut').innerHTML = skel(2);
-  try { const r = await api('/api/positions?address=' + encodeURIComponent(a)); if (my !== posSeq) return; S.pos = r; renderPositions(); }
+  try { const r = await api('/api/positions?address=' + encodeURIComponent(a)); if (my !== posSeq) return; S.pos = r; renderPositions(); insFromLink(); }
   catch (e) { if (my === posSeq) $('#posOut').innerHTML = `<div class="card pad">${esc(errText(e))}</div>`; }
 }
 const defTerm = p => (p.policies.find(x => x.fair != null && x.fair >= .01) ?? { hours: 24 }).hours;
+/* from a risk alert: ?w=…&ins=COIN&side=…&venue=… opens that position, cover set to its margin, and asks once */
+let INS = params.get('ins') ? { coin: params.get('ins').toUpperCase(), side: params.get('side'), venue: params.get('venue') } : null;
+function insFromLink() {
+  if (!INS) return; const L = INS; INS = null;
+  const i = S.pos.positions.findIndex(p => String(p.coin).toUpperCase() === L.coin && (!L.side || p.side === L.side) && (!L.venue || p.venue === L.venue));
+  const p = S.pos.positions[i], b = $(`.insure[data-i="${i}"]`);
+  if (!p || !b || b.disabled) { haptic('err'); return toast(`No cover to buy on ${L.coin} right now.`); }
+  b.closest('.card').scrollIntoView({ block: 'center', behavior: 'smooth' });
+  const h = S.pick[i] ?? defTerm(p), pol = p.policies.find(x => x.hours === h), cover = covMax(p);
+  const ask = `Insure ${p.coin} ${p.side} for ${hrs(h)}: ${cover} mUSDC of cover for about ${covBuy(cover, pol.fair).toFixed(2)} mUSDC?`;
+  if (TG?.showConfirm) TG.showConfirm(window.t ? window.t(ask) : ask, ok => ok && insurePosition(i, b)); else b.focus();
+}
 function renderPositions() {
   const r = S.pos, venue = r.venues.map(v => ({ jupiter: 'Jupiter Perps', hyperliquid: 'Hyperliquid', pacifica: 'Pacifica testnet' })[v] ?? v).join(', ');
   const head = `<div class="whead t3"><span>${r.positions.length} open on ${esc(venue)} · ${new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span><button id="rmW">Stop watching</button></div>`;
@@ -235,20 +247,24 @@ function card(p, i) {
   const ins = pol ? `<div class="ins"><div class="t">${ICON.shield}Insure the liquidation</div>
       <p>Pays if ${esc(p.coin)} touches ${px(pol.barrier ?? L.price)} in the next ${hrs(h)}. Covering your full ${usd(pol.payoutUsdc)} margin would cost about <b>${pol.costUsdc != null ? usd(pol.costUsdc) : '—'}</b>.</p>
       <div class="terms">${p.policies.map(x => `<button data-i="${i}" data-h="${x.hours}" class="${x.hours === h ? 'on' : ''}">${hrs(x.hours)}<small>${pctS(x.fair)}</small></button>`).join('')}</div>
-      <div class="r"><input id="cov${i}" type="number" inputmode="decimal" min="1" max="50" value="20" aria-label="Cover in mUSDC"><span class="t3 small">mUSDC</span>
+      <div class="r"><input id="cov${i}" type="number" inputmode="decimal" min="1" max="${covMax(p)}" value="${covMax(p)}" aria-label="Cover in mUSDC"><span class="t3 small">mUSDC</span>
       <button class="btn acc insure" data-i="${i}" ${pol.fair == null || pol.fair < .01 ? 'disabled' : ''}>${pol.fair == null ? 'Too far to price' : pol.fair < .01 ? 'Under 1%' : 'Insure ' + hrs(h)}</button></div></div>` : '';
   const D = L.drift, M = p.market, day = D ? D.usdPerHour * 24 : 0;
   const carry = (D && Math.abs(day) > 1e-6) || M ? `<div class="carry">${D && Math.abs(day) > 1e-6 ? `<div>${day > 0 ? `Fees take <b>${usd(day)}</b> a day from the margin: liquidation moves to <b>${px(D.levels[2])}</b> in 7 days. The odds count it.` : `Funding pays this side <b>${usd(-day)}</b> a day: liquidation moves away to ${px(D.levels[2])} in 7 days.`}</div>` : ''}${M ? `<div>${esc(p.coin)} perps on ${M.venues} venues: <b>${usd(M.openInterestUsd)}</b> open interest${M.fundingAvgPct != null ? `, ${M.longsPay ? 'longs pay' : 'shorts pay'} funding` : ''}. <span class="t3">CoinGecko</span></div>` : ''}</div>` : '';
   return `<div class="card">${head}<div class="hero-risk">${gauge(L.touch[k], 'liquidation in ' + hrs(hz))}${kv}</div><div class="minis">${minis}</div>${carry}${plan}${ins}</div>`;
 }
+/* cover is sized to the position: the margin by default and at most (the server holds the YES bought to it too) */
+const covMax = p => Math.max(1, Math.floor(p.collateralUsd || 1));   // whole mUSDC, never over the margin the server caps at
+const covBuy = (cover, price) => Math.max(.1, Math.min(500, Math.floor(cover * Math.max(.01, price) / .98 * 100) / 100));   // YES out ≤ amount·0.98/price, so this never buys past the cover
 async function insurePosition(i, b) {
   const p = S.pos.positions[i], h = S.pick[i] ?? defTerm(p), pol = p.policies.find(x => x.hours === h);
-  const cover = Math.max(1, Math.min(50, +$('#cov' + i).value || 0));
+  const cover = Math.max(1, Math.min(covMax(p), +$('#cov' + i).value || 0));
   b.disabled = true; b.textContent = 'Opening policy…';
   try {
     await session();
-    const m = await post('/api/insure', { asset: p.asset, barrier: p.policies?.find(x => x.hours === h)?.barrier ?? p.liquidation.price, hours: h, mark: p.mark, position: { venue: p.venue, side: p.side, leverage: p.leverage, entry: p.entry, sizeUsd: p.sizeUsd } });
-    await openMarket(m.pda, m, { buyYes: Math.max(1, Math.ceil(cover * Math.max(.01, pol.fair) / .98 * 1.05 * 100) / 100) });
+    const m = await post('/api/insure', { asset: p.asset, barrier: p.policies?.find(x => x.hours === h)?.barrier ?? p.liquidation.price, hours: h, mark: p.mark,
+      position: { venue: p.venue, coin: p.coin, wallet: S.pos.address, side: p.side, leverage: p.leverage, entry: p.entry, sizeUsd: p.sizeUsd, collateralUsd: p.collateralUsd } });
+    await openMarket(m.pda, m, { buyYes: price => covBuy(cover, price ?? m.crowd ?? pol.fair) });
   } catch (e) { haptic('err'); toast(errText(e)); }
   finally { b.disabled = false; b.textContent = 'Insure ' + hrs(h); }
 }
@@ -355,7 +371,7 @@ $('#sheet').addEventListener('click', ev => { if (ev.target.id === 'sheet') shee
 async function openMarket(pda, pre, auto) {
   MV = pre ?? null; sheetOn(); renderMV();
   try { MV = await api('/api/market?pda=' + pda); renderMV(); } catch {}
-  if (auto?.buyYes) { $('#mvAmt').value = auto.buyYes.toFixed(2); await trade('buyYes'); }
+  if (auto?.buyYes) { $('#mvAmt').value = (typeof auto.buyYes === 'function' ? auto.buyYes(MV?.crowd) : auto.buyYes).toFixed(2); await trade('buyYes'); }
 }
 function renderMV() {
   const m = MV; if (!m) { $('#shBody').innerHTML = '<div class="t3">Loading…</div>'; return; }
@@ -386,7 +402,9 @@ async function trade(action) {
     MV = await api('/api/market?pda=' + MV.pda); renderMV(); refreshBal();
     $('#mvQ').innerHTML = `<a href="https://solscan.io/tx/${r.signature}?cluster=devnet" target="_blank" rel="noopener" style="color:var(--ink2);text-decoration:underline">View transaction</a>`;
   } catch (e) {
-    haptic('err'); const el = $('#mvErr'); if (el) { el.textContent = errText(e); el.classList.remove('hidden'); } else toast(errText(e));
+    if (e.code === 'over_cover' && e.data?.maxAmount && $('#mvAmt')) $('#mvAmt').value = e.data.maxAmount.toFixed(2);
+    haptic('err'); const el = $('#mvErr'), t = e.code === 'over_cover' ? `This policy covers ${(+e.data?.coverUsdc || 0).toFixed(2)} mUSDC of margin. Up to ${(+e.data?.maxAmount || 0).toFixed(2)} mUSDC more fits: the amount is set to that.` : errText(e);
+    if (el) { el.textContent = t; el.classList.remove('hidden'); } else toast(t);
   } finally { if (btn?.isConnected) { btn.disabled = false; btn.textContent = was; } }
 }
 

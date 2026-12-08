@@ -248,6 +248,18 @@
     <p class="t3 small ck-cg">Data by CoinGecko: trending and top pools on Solana, refreshed every 5 minutes.</p>
   </section>
 
+  <section id="ladder" data-view="check">
+    <div class="sh"><div><h2>Cover ladder</h2><p>Shared cover Halley opens every day for SOL, BTC and ETH, 5, 10 and 15% from the price, closing at 16:00 UTC. YES pays 1 mUSDC if the price touches the level before the close. Below the price is cover for longs, above it for shorts. Tap a level to trade it.</p></div>
+      <span class="t3 small num" id="ladderAt"></span></div>
+    <div class="panel tbl">
+      <table>
+        <thead><tr><th></th><th class="r" colspan="3">Cover for longs (price falls)</th><th class="r" colspan="3">Cover for shorts (price rises)</th></tr>
+          <tr><th>Coin</th><th class="r">−15%</th><th class="r">−10%</th><th class="r">−5%</th><th class="r">+5%</th><th class="r">+10%</th><th class="r">+15%</th></tr></thead>
+        <tbody id="ladderRows"><tr><td colspan="7" class="t3">Loading…</td></tr></tbody>
+      </table>
+    </div>
+    <p class="t3 small ck-cg">Each level is one pool for everyone. Under the level: the crowd's price for YES, or Halley's price before the first trade. Settles on the CoinGecko low/high over the period. Solana devnet, test mUSDC.</p>
+  </section>
   <section id="funding" data-view="funding">
     <div class="sh"><div><h2>Earn funding</h2><p>Hold a perp on the side that funding pays and hedge the price with the opposite leg. What is left is the funding, minus fees. The risk is the perp leg being liquidated on a sharp move while the hedge stays open. Halley prices that chance before you open, and a guard watches it every minute after.</p></div></div>
     <div class="panel fu">
@@ -311,6 +323,14 @@
         <tbody id="sellRows"><tr><td colspan="6" class="t3">Loading…</td></tr></tbody>
       </table>
     </div>
+  </section>
+
+  <section id="lpPools" data-view="cover">
+    <div class="sh"><div><h2>Your pools</h2><p>LPs earn the premium cover sells for and carry the payout if the level is touched. None of the 2% fee goes to LPs. When the level is touched, deposits close and Halley withdraws its own liquidity; yours stays in the pool until you withdraw it.</p></div></div>
+    <div class="panel tbl"><table>
+      <thead><tr><th>Pool</th><th class="r">Deposited</th><th class="r">Value now</th><th class="r hide-m">If YES</th><th class="r hide-m">If NO</th><th class="r">Status</th><th class="r"></th></tr></thead>
+      <tbody id="lpRows"><tr><td colspan="7" class="t3">Loading…</td></tr></tbody>
+    </table></div>
   </section>
 
   <section id="levels" data-view="cover">
@@ -405,11 +425,14 @@
       <div class="t3 mk-q" id="mkQuote"></div>
     </div>
     <div class="facts mk-facts" id="mkFacts"></div>
+    <div id="lpBox"></div>
     <div class="mk-foot"><button class="btn btn-2" id="mkBlink">Copy Blink</button><a class="btn btn-2" id="mkScan" target="_blank" rel="noopener">Solscan</a></div>
     <div class="err hidden" id="mkErr"></div>
   </div>
 </div>
 <div class="toast" id="toast" role="status"></div>
 <script src="/app.js?v=__V__" type="module"></script>
+<script src="/ladder.js?v=__V__" defer></script>
+<script src="/lp.js?v=__V__" type="module"></script>
 </body>
 </html>
