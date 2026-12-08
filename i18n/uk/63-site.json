@@ -38,5 +38,8 @@
  "{0} positions logged so far.": "Уже записано позицій: {0}.",
  "The first round is running.": "Перший раунд триває.",
  "Sell 10 YES now → near the close": "Продаж 10 YES зараз → перед закриттям",
- "Exit clock: the pool thins as the close nears, so the same YES sells for less even at the same price. {0} mUSDC for 10 YES.": "Годинник виходу: ближче до закриття пул тоншає, тож ті самі YES продаються дешевше навіть за тієї самої ціни. {0} mUSDC за 10 YES."
+ "Exit clock: the pool thins as the close nears, so the same YES sells for less even at the same price. mUSDC for 10 YES:": "Годинник виходу: ближче до закриття пул тоншає, тож ті самі YES продаються дешевше навіть за тієї самої ціни. mUSDC за 10 YES:",
+ "now": "зараз",
+ "last 10 min": "останні 10 хв",
+ "in {0} h": "через {0} год"
 }

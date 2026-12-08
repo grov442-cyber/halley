@@ -564,7 +564,7 @@ function renderMV() {
     pos ? ['Your position', `${pos.yes ? pos.yes.toFixed(2) + ' YES' : ''}${pos.yes && pos.no ? ' · ' : ''}${pos.no ? pos.no.toFixed(2) + ' NO' : ''}`] : null,
   ].filter(Boolean);
   $('#mkFacts').innerHTML = facts.map(([k, v]) => `<div><span>${esc(k)}</span><span class="num">${esc(v)}</span></div>`).join('')
-    + (m.exit?.length > 1 ? `<div class="mk-exit t3">Exit clock: the pool thins as the close nears, so the same YES sells for less even at the same price. ${m.exit.map(e => `${e.inMin ? (e.inMin < 120 ? e.inMin + ' min' : Math.round(e.inMin / 60) + ' h') : 'now'}: ${e.usdc.toFixed(2)}`).join(' · ')} mUSDC for 10 YES.</div>` : '');
+    + (m.exit?.length > 1 ? `<div class="mk-exit t3"><p>Exit clock: the pool thins as the close nears, so the same YES sells for less even at the same price. mUSDC for 10 YES:</p><div class="mk-exit-r">${m.exit.map((e, i) => `<div><div>${i === m.exit.length - 1 ? 'last 10 min' : e.inMin ? 'in ' + Math.round(e.inMin / 60) + ' h' : 'now'}</div><div class="num">${e.usdc.toFixed(2)}</div></div>`).join('')}</div></div>` : '');
   const win = m.outcome && pos && (m.outcome === 'yes' ? pos.yes : pos.no) > 0;
   $('#mkTrade').innerHTML = touched
     ? `<div class="t3 mk-q">The level was touched at ${esc(fmtPx(m.touchPrice))}. YES pays at the close; cover is no longer sold on this market.</div>`
