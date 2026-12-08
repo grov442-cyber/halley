@@ -22,3 +22,15 @@ We read their public code (read only, nothing run) and wrote our own versions; n
 | Forecasts pre-registered in Solana memos | Receipts (idea only) |
 
 Market data: [CoinGecko API](https://www.coingecko.com/en/api). Blinks are rendered by [dial.to](https://dial.to).
+
+## Strike (MIT)
+
+`programs/halley/src/logic.rs` reads Pyth `PriceUpdateV2` accounts with the layout and checks used by Strike,
+github.com/VladimirRadev/solana-perps-2026, Copyright (c) 2026 Vladimir Radev, MIT License:
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+> documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+> rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+> persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice
+> and this permission notice shall be included in all copies or substantial portions of the Software.
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
