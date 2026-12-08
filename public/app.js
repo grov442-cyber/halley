@@ -701,7 +701,7 @@ function renderCheck() {
       <span class="h">${s.history?.n ? `On our history (${s.history.n} cases): ${s.history.targetHit != null ? 'target hit ' + pct(s.history.targetHit, 0) + ', stop hit ' + pct(s.history.stopHit, 0) + ', ' : ''}${s.history.expectancyR != null ? (s.history.expectancyR >= 0 ? '+' : '') + s.history.expectancyR.toFixed(2) + 'R a trade' : ''}` : 'Not enough history to judge this figure.'}</span></div>`).join('')
     : `<div class="t3">${eng ? 'No clear setup right now.' : 'Engine coins only.'}</div>`;
   openLine();
-  $('#ckInsTxt').textContent = `Pays 1 mUSDC per unit if ${a.symbol} touches ${fmtPx(L.price)} before ${new Date(r.closesAt).toUTCString().slice(5, 22)} UTC. Opens at ${pctS(L.touch)}, the engine's price.`;
+  $('#ckInsTxt').textContent = `Pays 1 mUSDC per unit if ${a.symbol} touches ${fmtPx(L.price)} before ${new Date(r.closesAt).toUTCString().slice(5, 22)} UTC. Opens at ${pctS(L.touch)}, the engine's price, plus a small premium load.`;
   costLine();
 }
 /* CoinGecko around the trade: perps across venues, 2% order-book depth, and for the long tail the pool and holders */

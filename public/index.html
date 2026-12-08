@@ -55,7 +55,7 @@
     <div class="hero-l in-1">
       <div class="eyebrow"><i></i>For perp traders on Solana</div>
       <h1>Know the odds of your liquidation.<span>Then trade, insure and earn on them.</span></h1>
-      <p class="hero-p">Paste a wallet and see the chance each position is liquidated in the next 4 hours, day and week. Open trades at the leverage that keeps it small, insure the rest on Solana, and earn funding with a guard that closes both legs before the venue does.</p>
+      <p class="hero-p">Paste a wallet and see the chance each position is liquidated in the next 4 hours, day and week. Open trades at the leverage that keeps it small, insure the rest on Solana with cover sized to your margin, and earn funding with a guard that closes both legs before the venue does.</p>
       <form class="hero-f" id="heroForm" autocomplete="off">
         <input id="heroAddr" placeholder="Solana or 0x wallet address" aria-label="Wallet address" spellcheck="false">
         <button class="btn btn-acc btn-lg" type="submit">Show the odds</button>
@@ -118,7 +118,7 @@
     <div class="panel how how-4">
       <div><div class="n num">01 · Check</div><h3>See how close you are</h3><p class="who">For anyone with an open perp</p><p>Paste a Solana or 0x address. Halley reads your positions from Jupiter Perps or Hyperliquid; nothing to connect, nothing to sign. For each one you get the chance of liquidation in 4 hours, a day and a week, and the leverage that keeps it under 5% a day.</p></div>
       <div><div class="n num">02 · Act</div><h3>Open it at a safe leverage</h3><p class="who">For traders on Pacifica and Hyperliquid (testnet)</p><p>Open from Halley at the highest leverage that keeps the chance of liquidation under 5%. Size by the dollars you will lose at the stop, see the chance a stop, target or limit entry is touched, and cut or add margin in one tap. On Pacifica your wallet signs every order; on Hyperliquid it authorises a key that can trade but never withdraw. Halley never holds funds.</p></div>
-      <div><div class="n num">03 · Insure</div><h3>Get paid if it happens</h3><p class="who">For traders who want to stay in the trade</p><p>Buy cover on your liquidation price, or open the trade and the cover in one go. Each unit pays 1 mUSDC if the price touches the level before the close. Underwriters take the other side and keep the premium where the crowd overpays the engine.</p></div>
+      <div><div class="n num">03 · Insure</div><h3>Get paid if it happens</h3><p class="who">For traders who want to stay in the trade</p><p>Buy cover on your liquidation price, sized to your margin: from the trade check, from the daily cover ladder in one click, or from a Telegram alert in one tap. Each unit pays 1 mUSDC if the price touches the level before the close. Once it is touched, Halley stops selling that cover and pulls its liquidity, so nobody buys a known winner.</p></div>
       <div><div class="n num">04 · Earn and guard</div><h3>Funding, with a guard on it</h3><p class="who">For carry traders and anyone holding leverage</p><p>Hold the side funding pays and hedge the price. A guard re-prices the liquidation every minute, adds margin or cuts both legs while the chance is small, and exits when funding turns and would cost more than the fees out. Afterwards, a court tells skill from luck on your real trades.</p></div>
     </div>
     <dl class="how-foot">
@@ -140,7 +140,7 @@
     </div>
   </section>
   <section id="earn" data-site>
-    <div class="sh"><div><h2>How Halley earns</h2><p>Two sources, both settled on Solana. Halley opens every policy at the engine's price, so it earns on the volume, not on a spread against you.</p></div></div>
+    <div class="sh"><div><h2>How Halley earns</h2><p>Two sources, both settled on Solana. Every policy opens at the engine's fair price plus a small premium load that pays whoever underwrites the pool, so Halley earns on the volume, not on a spread hidden from you.</p></div></div>
     <div class="earn">
       <div class="panel earn-c"><div class="n num">01 · Trading fees</div><h3>1% of every trade</h3>
         <p>pm-AMM takes 2% of the USDC side of each trade and pays half to the market's creator. Halley creates every policy and market, so the program pays Halley 1% of the volume as it happens.</p>
@@ -172,13 +172,13 @@
     <div class="tgx-copy">
       <div class="step"><b class="num">2</b>Halley in Telegram</div>
       <h2>The odds follow you. The chart doesn't have to.</h2>
-      <p class="tgx-lead">Halley is also a Telegram app. Add up to five wallets and it tells you, in the chat, the moment the odds of a liquidation change. With the guard key on, the alert carries the action: make it safe or close it, right from the message.</p>
+      <p class="tgx-lead">Halley is also a Telegram app. Add up to five wallets and it tells you, in the chat, the moment the odds of a liquidation change. The alert carries the action: insure the position in one tap, or with the guard key on, make it safe or close it, right from the message.</p>
       <p class="tgx-who">For traders who hold leverage for hours or days and can't watch the chart, and for underwriters who sell cover where the crowd overpays.</p>
       <ul class="tgx-list">
         <li><b>Positions</b><span>Live odds for every open position on Jupiter Perps, Hyperliquid and Pacifica, with a plan.</span></li>
         <li><b>Act</b><span>Buttons under the alert add margin, cut or close your Pacifica position and carries. The guard key cannot withdraw.</span></li>
         <li><b>Signals</b><span>You pick the horizon, the thresholds, how often to check and your quiet hours.</span></li>
-        <li><b>Cover</b><span>Buy or sell policies with a devnet wallet that lives on your phone. No extension needed.</span></li>
+        <li><b>Cover</b><span>Insure from the alert in one tap: the app opens with coin, side and venue filled in and cover sized to your margin. Or buy and sell policies with a devnet wallet on your phone.</span></li>
       </ul>
       <div class="acts"><a class="btn btn-acc btn-lg" href="https://t.me/HalleyLive_bot?startapp" target="_blank" rel="noopener"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M21.4 4.2 2.9 11.3c-1.3.5-1.2 1.2-.2 1.5l4.7 1.5 1.8 5.6c.2.7.4.9.9.9.4 0 .6-.2.9-.4l2.3-2.2 4.7 3.5c.9.5 1.5.2 1.7-.8l3.1-14.6c.3-1.3-.5-1.8-1.4-1.4ZM9.2 14.1l9-5.7c.4-.3.8-.1.5.2l-7.4 6.7-.3 3.2-1.8-4.4Z"/></svg>Open @HalleyLive_bot</a><span class="t3 tgx-note">Free. English and Ukrainian. Solana devnet, test funds.</span></div>
     </div>
@@ -305,7 +305,7 @@
   </div>
 
   <section id="live" data-view="cover">
-    <div class="sh"><div><h2>Policies on the market</h2><p>Every policy is a market on pm-AMM. YES pays 1 mUSDC if the price touches the level before the close. Halley opens it at the engine's price and settles it on the CoinGecko low or high for the period. The small number next to the crowd price shows how far traders have moved it.</p></div>
+    <div class="sh"><div><h2>Policies on the market</h2><p>Every policy is a market on pm-AMM. YES pays 1 mUSDC if the price touches the level before the close. Halley opens it at the engine's price plus a small premium load and settles it on the CoinGecko low or high for the period. Buys stop once the level is touched and in the last minutes before the close. The small number next to the crowd price shows how far traders have moved it.</p></div>
       <div class="seg" id="liveTab" role="group" aria-label="Markets filter"><span class="pill"></span><button data-d="live" aria-pressed="true">Live</button><button data-d="mine" aria-pressed="false">Mine</button><button data-d="settled" aria-pressed="false">Settled</button></div></div>
     <div class="panel tbl">
       <table>
@@ -316,7 +316,7 @@
   </section>
 
   <section id="sell" data-view="cover">
-    <div class="sh"><div><h2>Sell cover</h2><p>Buying NO is selling cover: you keep the premium unless the level is touched. Halley re-prices every live market against the current price and checks whether the level was already hit. Where the crowd pays more than the engine, the expected return is positive. It is an average over many policies, after the 2% fee, not a promise on one.</p></div></div>
+    <div class="sh"><div><h2>Sell cover</h2><p>Buying NO is selling cover: you keep the premium unless the level is touched. Halley re-prices every live market against the current price and checks whether the level was already hit. Where the crowd pays more than the engine, the expected return is positive. It is an average over many policies, after the 2% fee, not a promise on one. To carry more, underwrite the whole pool from the policy's window: you earn the premium and the load, and withdraw any time.</p></div></div>
     <div class="panel tbl">
       <table>
         <thead><tr><th>Policy or market</th><th class="r">Crowd YES</th><th class="r">Engine now</th><th class="r">Side</th><th class="r">Expected return</th><th class="r hide-m">Closes</th></tr></thead>
@@ -391,7 +391,7 @@
 
 
   <section id="record" data-site>
-    <div class="sh"><div><h2>Track record</h2><p>Every chance Halley gives is a claim you can check. We log it, wait until its term ends and compare it with what the price did. If we say 10%, about one level in ten should get touched.</p></div>
+    <div class="sh"><div><h2>Track record</h2><p>Every chance Halley gives is a claim you can check. We log it, wait until its term ends and compare it with what the price did. If we say 10%, about one level in ten should get touched. Each settled policy shows the CoinGecko data it settled on and its resolve transaction on Solana.</p></div>
       <div class="seg" id="qaTab" role="group" aria-label="Test"><span class="pill"></span><button data-d="fwd" aria-pressed="true">Live test</button><button data-d="back" aria-pressed="false">On history</button></div></div>
     <div class="panel qa" id="qa"><div class="qa-wait t3">Loading the checks…</div></div>
     <div class="panel ledger" id="ledger"><div class="empty"><span>Settled policies and markets appear here with what we priced and what happened. None yet.</span></div></div>
