@@ -1310,9 +1310,10 @@ async function chainState(pdas: string[]) {
 function publicMarket(r: any, s?: any) {
   return { pda: r.pda, marketId: Number(r.market_id), mint: r.mint, symbol: r.symbol, question: r.question, dir: r.dir, strike: r.strike,
     spot: r.spot, days: r.days, fair: r.fair, seedBps: r.seed_bps, source: r.source, coverage80: r.coverage80, liquidity: r.liquidity_usdc,
-    creator: r.creator, tx: r.tx, createdAt: r.created_at, endAt: r.end_at, settledAt: r.settled_at, settlePrice: r.settle_price, settleProof: r.settle_proof ?? null, outcome: r.outcome,
+    creator: r.creator, tx: r.tx, createdAt: r.created_at, endAt: r.end_at, settledAt: r.settled_at, settlePrice: r.settle_price, settleProof: r.settle_proof ?? null, settleTx: r.settle_tx ?? null, outcome: r.outcome,
     crowd: s && !s.resolved ? s.price : null, poolLiquidity: s?.liquidity ?? null, resolvedOnChain: s?.resolved ?? null,
-    trades: r.trades != null ? Number(r.trades) : undefined, kind: r.kind ?? "close", position: r.position ?? null };
+    trades: r.trades != null ? Number(r.trades) : undefined, kind: r.kind ?? "close", position: r.position ?? null,
+    touchedAt: r.touched_at ?? null, touchPrice: r.touch_price ?? null, closeNote: r.close_note ?? null };
 }
 
 async function listMarkets(status: string, mine: string | null) {
@@ -1454,6 +1455,7 @@ async function prepareTrade(user: string, b: any) {
   const pda = String(b.pda ?? ""), action = String(b.action ?? ""), amount = Number(b.amount ?? 0);
   const m = await getMarket(pda);
   if (action !== "claim" && (m.settledAt || m.resolvedOnChain)) throw new HttpError(409, "market_closed");
+  if (m.touchedAt && (action === "buyYes" || action === "buyNo")) throw new HttpError(409, "touched");
   const [{ n: today }] = await q(`select count(*)::int n from trades where wallet = $1 and at > now() - interval '1 day'`, [user]);
   const t = await chain.buildTrade(user, pda, action, amount, { sponsor: today < 40 });
   const ref = randomBytes(12).toString("hex");
@@ -1665,7 +1667,7 @@ const ACTION_HEADERS: Record<string, string> = {
 const origin = (req: IncomingMessage) => PUBLIC_BASE_URL || `https://${req.headers.host ?? "halley.live"}`;
 async function actionGet(req: IncomingMessage, pda: string) {
   const m = await getMarket(pda), o = origin(req), base = `/api/actions/m/${pda}`;
-  const closed = Boolean(m.settledAt || m.resolvedOnChain);
+  const closed = Boolean(m.settledAt || m.resolvedOnChain || m.touchedAt);
   const now = m.crowd != null ? ` Crowd now ${(m.crowd * 100).toFixed(1)}%.` : "";
   return {
     type: "action", icon: `${o}/api/og?pda=${pda}`, title: m.question,
@@ -1686,6 +1688,7 @@ async function actionPost(req: IncomingMessage, url: URL, pda: string) {
   if (typeof b.account !== "string" || !MINT.test(b.account)) throw new HttpError(400, "bad_account");
   const m = await getMarket(pda);
   if (m.settledAt || m.resolvedOnChain) throw new HttpError(409, "market_closed");
+  if (m.touchedAt) throw new HttpError(409, "touched");
   const action = url.searchParams.get("action") ?? "", amount = Number(url.searchParams.get("amount"));
   if (!["buyYes", "buyNo"].includes(action)) throw new HttpError(400, "bad_action");
   const t = await chain.buildTrade(b.account, pda, action, amount);
@@ -2711,6 +2714,37 @@ async function alertSettled(m: any, yes: boolean, price: number) {
   }
 }
 
+/* close on touch: a policy whose level is touched pays YES at the close for sure. From that minute Halley stops
+   selling cover on it and withdraws its liquidity, so nobody buys a known winner at the old price. Same rule as the
+   settlement: the live CoinGecko price, or the CoinGecko low/high of the period so far. */
+let touchBusy = false;
+async function touchWatch() {
+  if (!pool || touchBusy) return;
+  touchBusy = true;
+  try {
+    const rows = await q(`select * from markets where kind = 'touch' and settled_at is null and touched_at is null and end_at > now()`);
+    for (const m of rows) {
+      try {
+        const hit = (x: number) => m.dir === "below" ? x <= m.strike : x >= m.strike;
+        const a = await assetInfo(m.mint);
+        let px: number | null = hit(a.price) ? a.price : null;
+        if (px == null) {
+          const ext = await cached("ext:" + m.pda, 300e3, () => pathExtreme(m.mint, new Date(m.created_at), new Date(), m.dir)).catch(() => null);
+          if (ext != null && hit(ext)) px = ext;
+        }
+        if (px == null) continue;
+        await q(`update markets set touched_at = now(), touch_price = $2 where pda = $1 and touched_at is null`, [m.pda, px]);
+        let note: string;
+        try { const r = await chain.closeMarket(m.pda); note = r.tx ? `${r.note} ${r.tx}` : r.note; }
+        catch (e) { note = "close: " + String((e as Error)?.message ?? e).split("\n")[0].slice(0, 140); }
+        await q(`update markets set close_note = $2 where pda = $1`, [m.pda, note]);
+        cache.forEach((_, k) => { if (k.startsWith("cs:")) cache.delete(k); });
+        console.log("touch", m.pda, m.question, px, note);
+      } catch (e) { console.error("touch watch", m.pda, (e as Error)?.message); }
+    }
+  } finally { touchBusy = false; }
+}
+setInterval(() => touchWatch().catch(e => console.error("touch", e?.message)), 60e3);
 setInterval(() => settleDue().catch(e => console.error("settle", e?.message)), 60e3);
 setInterval(() => acctWatchTick().catch(e => console.error("acct watch", e?.message)), 60e3);
 setTimeout(() => runBacktest().catch(() => {}), 45e3);

@@ -951,3 +951,5 @@ body.app .tbl table{min-width:0}
 #radar tr.rd-row{cursor:pointer}#radar tr.rd-row:hover td{background:var(--bg-3)}#radar .up{color:var(--yes)}#radar .down{color:var(--acc-text)}#radar td b{font-weight:500}
 #radar .sh{align-items:flex-end;gap:12px}
 #radar .rd-t{display:flex;align-items:center;gap:8px;min-width:0}#radar .rd-t .small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.ck-pay{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}.ck-pay>div{background:var(--bg-3);border-radius:10px;padding:8px 10px;line-height:18px}.ck-pay b{display:block;font-weight:500}.ck-pay>div:first-child b{color:var(--yes)}
+@media (max-width:480px){.ck-pay{grid-template-columns:1fr}}

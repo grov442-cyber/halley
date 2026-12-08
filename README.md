@@ -131,6 +131,14 @@ credited "Data by CoinGecko" where shown.
 - **Liquidity comes back.** pm-AMM pays a market's liquidity out to its provider as YES and NO tokens as it decays
   to the close. After Halley resolves a market, a background job claims those residuals and redeems them (the
   winning side pays 1 USDC each), so the money seeded into every policy returns to the market maker's stock.
+- **Close on touch.** Once a policy's level is touched (the live CoinGecko price, or the CoinGecko low/high of the
+  period so far, the same rule the settlement uses), YES is certain at the close. From that minute Halley refuses new
+  buys on the market (site and Blink) and withdraws its liquidity on chain, so nobody can buy a known winner at the old
+  price. Holders keep their tokens and claim after the close as usual. Checked every minute.
+- **Proof for every settlement.** The track record lists each settled market with its price source (CoinGecko
+  1-minute candles or price, points checked) and a link to the resolve transaction on Solana.
+- **Both outcomes before you pay.** The insurance ticket shows what happens if the liquidation price is touched
+  (cover pays, net result) and if it is not (the premium is the whole loss).
 - **Pacifica** (perps on Solana, testnet): open a position from the trade check, cut it to the safe size, add
   margin or close it, without leaving Halley. See "Act on Pacifica" below.
 - **Blinks** (Solana Actions): every policy and market is a Blink, so cover can be bought or sold from X, Telegram

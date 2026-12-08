@@ -112,5 +112,15 @@
  "Data by CoinGecko: trending and top pools on Solana, refreshed every 5 minutes.": "Дані CoinGecko: трендові й найактивніші пули Solana, оновлення кожні 5 хвилин.",
  "The radar fills in a few minutes after a restart.": "Радар заповниться за кілька хвилин після перезапуску.",
  "Radar is not available right now.": "Радар зараз недоступний.",
- "updated {0}": "оновлено {0}"
+ "updated {0}": "оновлено {0}",
+ "touched": "зачеплено",
+ "Level touched": "Рівень зачеплено",
+ "The level was touched at {0}. YES pays at the close; cover is no longer sold on this market.": "Рівень зачеплено на {0}. YES виплатить при закритті; страховку на цьому ринку більше не продають.",
+ "The level is already touched: cover is no longer sold on this market.": "Рівень уже зачеплено: страховку на цьому ринку більше не продають.",
+ "Proof": "Доказ",
+ "settle tx": "транзакція розрахунку",
+ "Touched {0}": "Зачеплено {0}",
+ "cover pays {0} mUSDC · net +{1}": "страховка виплатить {0} mUSDC · чисто +{1}",
+ "Not touched": "Не зачеплено",
+ "you lose {0} mUSDC, the trade runs on": "ви втрачаєте {0} mUSDC, угода триває"
 }

@@ -437,7 +437,7 @@ const b58 = u8 => { let n = 0n; for (const x of u8) n = n * 256n + BigInt(x); le
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const MERR = { sign_in: 'Connect a wallet first.', market_limit: 'You opened 5 markets today. Try again tomorrow.', market_limit_global: 'Daily market limit reached. Try again tomorrow.',
   maker_needs_sol: 'The market maker is refilling devnet SOL. Try again in a few minutes.', maker_needs_usdc: 'The market maker is refilling test USDC. Try again in a minute.',
-  chain_not_configured: 'Markets are not switched on yet.', market_closed: 'This market is closed.', bad_amount: 'Amount between 0.1 and 500 mUSDC.', expired: 'Took too long. Try again.',
+  chain_not_configured: 'Markets are not switched on yet.', market_closed: 'This market is closed.', touched: 'The level is already touched: cover is no longer sold on this market.', bad_amount: 'Amount between 0.1 and 500 mUSDC.', expired: 'Took too long. Try again.',
   tx_failed: 'The transaction failed on chain. Try again.', price_moved: 'The price moved. Try again.', insufficient_funds: 'Not enough test funds. Use Get test mUSDC in the wallet menu.', faucet_wait: 'Test funds: one claim per hour. Try a bit later.', not_resolved: 'Not settled yet.' };
 const mErr = e => MERR[e.code] || ERR[e.code] || errText(e);
 
@@ -539,7 +539,8 @@ function renderMV() {
   const m = MV; if (!m) return;
   const closed = Boolean(m.outcome || m.resolvedOnChain);
   $('#mq').textContent = m.question;
-  $('#mkState').textContent = m.outcome ? 'settled ' + m.outcome.toUpperCase() : closed ? 'settling' : 'live';
+  const touched = !closed && Boolean(m.touchedAt);
+  $('#mkState').textContent = m.outcome ? 'settled ' + m.outcome.toUpperCase() : closed ? 'settling' : touched ? 'touched' : 'live';
   $('#mkState').className = 'tag' + (m.outcome ? ' st-' + m.outcome : '');
   $('#mkClose').textContent = m.outcome ? 'closed ' + new Date(m.endAt).toUTCString().slice(5, 22) + ' UTC' : 'closes in ' + left(m.endAt);
   $('#mkCrowd').textContent = m.outcome ? m.outcome.toUpperCase() : m.crowd != null ? pct(m.crowd) : '—';
@@ -554,12 +555,15 @@ function renderMV() {
     ['Priced by', m.source === 'engine' ? 'Halley engine' : 'open model on CoinGecko history'],
     m.coverage80 != null ? ['80% range held on history', pct(m.coverage80)] : null,
     m.outcome ? [m.kind === 'touch' ? (m.dir === 'below' ? 'Lowest CoinGecko price' : 'Highest CoinGecko price') : 'CoinGecko price at close', fmtPx(m.settlePrice) + (m.settleProof?.at ? ` · ${m.settleProof.from ?? ''} ${new Date(m.settleProof.at).toUTCString().slice(17, 22)} UTC` : '')] : ['Settles on', m.kind === 'touch' ? 'CoinGecko low/high over the period' : 'CoinGecko price at close'],
+    m.touchedAt ? ['Level touched', `${fmtPx(m.touchPrice)} · ${new Date(m.touchedAt).toUTCString().slice(5, 22)} UTC`] : null,
     ['Trades through Halley', String(m.trades ?? 0)],
     pos ? ['Your position', `${pos.yes ? pos.yes.toFixed(2) + ' YES' : ''}${pos.yes && pos.no ? ' · ' : ''}${pos.no ? pos.no.toFixed(2) + ' NO' : ''}`] : null,
   ].filter(Boolean);
   $('#mkFacts').innerHTML = facts.map(([k, v]) => `<div><span>${esc(k)}</span><span class="num">${esc(v)}</span></div>`).join('');
   const win = m.outcome && pos && (m.outcome === 'yes' ? pos.yes : pos.no) > 0;
-  $('#mkTrade').innerHTML = closed
+  $('#mkTrade').innerHTML = touched
+    ? `<div class="t3 mk-q">The level was touched at ${esc(fmtPx(m.touchPrice))}. YES pays at the close; cover is no longer sold on this market.</div>`
+    : closed
     ? (win ? `<button class="btn btn-acc btn-lg" id="claim" style="width:100%">Claim ${(m.outcome === 'yes' ? pos.yes : pos.no).toFixed(2)} mUSDC</button>` : `<div class="t3 mk-q">${m.outcome ? 'This market is settled.' : 'Closed. Settling on the CoinGecko price.'}</div>`)
     : `<label class="amt"><span>Amount</span><input id="mkAmt" type="number" min="1" max="500" step="1" value="10" inputmode="decimal"><span class="t3">mUSDC</span></label>
        <div class="mk-btns"><button class="btn btn-yes btn-lg" id="buyYes">Buy YES</button><button class="btn btn-no btn-lg" id="buyNo">Buy NO</button></div>
@@ -597,7 +601,7 @@ async function loadRecord() {
     if (!r.n) return;
     const bins = r.bins.filter(b => b.n);
     $('#ledger').innerHTML = `<div class="rel">${bins.map(b => `<div>priced ${Math.round(b.from * 100)}–${Math.round(b.to * 100)}%<b>${pct(b.happened, 0)} happened</b>${b.n} market${b.n > 1 ? 's' : ''}</div>`).join('')}</div>
-      <table><thead><tr><th>Market</th><th class="r">We priced YES</th><th class="r">Settled at</th><th class="r">Result</th></tr></thead><tbody>${r.settled.map(m => `<tr data-pda="${m.pda}"><td>${esc(m.question)}</td><td class="r num">${pct(m.fair)}</td><td class="r num">${fmtPx(m.settlePrice)}</td><td class="r num st-${m.outcome}">${m.outcome.toUpperCase()}</td></tr>`).join('')}</tbody></table>`;
+      <table><thead><tr><th>Market</th><th class="r">We priced YES</th><th class="r">Settled at</th><th class="r">Result</th><th class="r hide-m">Proof</th></tr></thead><tbody>${r.settled.map(m => `<tr data-pda="${m.pda}"><td>${esc(m.question)}</td><td class="r num">${pct(m.fair)}</td><td class="r num">${fmtPx(m.settlePrice)}</td><td class="r num st-${m.outcome}">${m.outcome.toUpperCase()}</td><td class="r hide-m small">${m.settleTx ? `<a class="lnk" href="https://solscan.io/tx/${esc(m.settleTx)}?cluster=devnet" target="_blank" rel="noopener" onclick="event.stopPropagation()">${esc(m.settleProof?.from ? `${m.settleProof.from}, ${m.settleProof.points ?? 1} pt` : 'settle tx')}</a>` : '—'}</td></tr>`).join('')}</tbody></table>`;
     document.querySelectorAll('#ledger tr[data-pda]').forEach(t => t.addEventListener('click', () => openMarketView(t.dataset.pda)));
   } catch {}
 }
@@ -720,6 +724,12 @@ function costLine() {
   CK.cost = cost;
   $('#ckCost').textContent = r.liquidation.touch < .01 ? 'Under 1%: insuring this costs more in fees than it is worth.' : `≈ ${cost.toFixed(2)} mUSDC for ${cover} mUSDC of cover · 2% fee · price moves as you buy · devnet test funds`;
   $('#ckInsure').disabled = r.liquidation.touch < .01;
+  /* both outcomes before you pay, in the same units */
+  let pay = $('#ckPay');
+  if (!pay) { pay = document.createElement('div'); pay.id = 'ckPay'; pay.className = 'ck-pay small'; $('#ckCost').after(pay); }
+  pay.classList.toggle('hidden', r.liquidation.touch < .01);
+  pay.innerHTML = `<div><b>Touched ${esc(fmtPx(r.liquidation.price))}</b><span>cover pays ${cover} mUSDC · net +${(cover - cost).toFixed(2)}</span></div>`
+    + `<div><b>Not touched</b><span>you lose ${cost.toFixed(2)} mUSDC, the trade runs on</span></div>`;
 }
 $('#ckInsure').addEventListener('click', async () => {
   const r = CK.res; if (!r) return;

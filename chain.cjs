@@ -184,6 +184,20 @@ async function buildPayment(user, amount, opts = {}) {
     message: tx.serializeMessage().toString("base64"), summary: { action: "pay", amount, sponsored: sponsor } };
 }
 
+/* ---------- close on touch: the level of a policy was touched, so YES is certain at the close. Halley is the only
+   liquidity provider; it withdraws its shares and the program then rejects buys (no liquidity), so nobody can buy a
+   known winner at the old price. Holders keep their tokens and claim after the close as usual. */
+async function closeMarket(pda) {
+  const c = signer(), kp = keypair(), market = pk(pda);
+  const m = await c.fetchMarket(market);
+  if (!m) return { note: "gone" };
+  if (m.resolved) return { note: "resolved" };
+  const lp = await ro().program.account.lpPosition.fetchNullable(deriveLpPosition(PROGRAM_ID, market, kp.publicKey)).catch(() => null);
+  if (!lp || lp.shares.isZero()) return { note: "no liquidity" };
+  const sig = await c.send.withdrawLiquidity(market, lp.shares);
+  return { note: "withdrew", tx: typeof sig === "string" ? sig : null };
+}
+
 /* ---------- reclaim: after a market is resolved, Halley takes its liquidity back into the maker's stock ----------
    pm-AMM pays the liquidity out to the LP as YES and NO tokens while the market runs (it decays to the close), and the
    rest stays in the LP shares. Halley withdraws the shares (or claims the residuals), then claims: the winning side
@@ -279,5 +293,5 @@ async function wallet(user, pdas = []) {
   return { address: user, sol: lamports / LAMPORTS_PER_SOL, usdc, positions };
 }
 
-module.exports = { reclaimMarket, grantUsdc, buildPacificaFund, PAC_USDC: PAC_USDC.toBase58(), PROGRAM_ID: PROGRAM_ID.toBase58(), USDC_MINT: USDC_MINT.toBase58(), builderStatus, topUpBuilder, faucet, treasury, buildPayment,
+module.exports = { closeMarket, reclaimMarket, grantUsdc, buildPacificaFund, PAC_USDC: PAC_USDC.toBase58(), PROGRAM_ID: PROGRAM_ID.toBase58(), USDC_MINT: USDC_MINT.toBase58(), builderStatus, topUpBuilder, faucet, treasury, buildPayment,
   createMarket, readMarkets, resolveMarket, buildTrade, submit, messageOf, wallet };
