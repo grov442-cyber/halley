@@ -20,7 +20,7 @@
     <svg viewBox="0 0 20 20" aria-hidden="true"><defs><linearGradient id="lg" x1="1" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#FF6A3D"/><stop offset="1" stop-color="#FF6A3D" stop-opacity="0"/></linearGradient></defs>
       <path d="M2 4 L14.2 12.6 L12.6 14.2 Z" fill="url(#lg)"/><circle cx="14.5" cy="14.5" r="3.5" fill="#FF6A3D"/></svg>
     Halley</a>
-  <nav class="site-nav"><a href="#how">How it works</a><a href="#carry">Earn funding</a><a href="#telegram">Telegram</a><a href="#earn">Revenue</a><a href="#record">Track record</a><a href="/app#home" id="navAcc" class="hidden">Account</a></nav>
+  <nav class="site-nav"><a href="#how">How it works</a><a href="#proof">Proof</a><a href="#carry">Earn funding</a><a href="#telegram">Telegram</a><a href="#earn">Revenue</a><a href="#record">Track record</a><a href="/app#home" id="navAcc" class="hidden">Account</a></nav>
   <span class="app-tag">App</span>
   <span class="sp"></span>
   <span class="net"><i></i>Solana devnet</span>
@@ -129,6 +129,19 @@
     </dl>
   </section>
 
+
+  <section id="proof" data-site>
+    <div class="sh"><div><h2>Proof you can check yourself</h2><p>A risk number is only worth something if you can audit it. Every figure below is live from Halley's own records, and each one links to the data or the Solana transaction behind it.</p></div>
+      <span class="live pf-live"><i></i>Live</span></div>
+    <div class="pf" id="pf">
+      <div class="panel pf-c" id="pfSeal"><div class="n num">01 · Sealed on Solana</div><div class="num pf-v">—</div><h3>Odds fixed before the outcome</h3><p class="pf-t">Each round of odds is hashed into a Solana memo before any of them can resolve. Anyone can recompute the hash from the published lines.</p><div class="pf-l">—</div></div>
+      <div class="panel pf-c" id="pfPos"><div class="n num">02 · Real positions</div><div class="num pf-v">—</div><h3>Odds on live Jupiter trades</h3><p class="pf-t">Every 6 hours Halley prices the liquidation of top traders' open Jupiter positions, seals the odds, and scores them against the price a day later.</p><div class="pf-l">—</div></div>
+      <div class="panel pf-c" id="pfHist"><div class="n num">03 · On history</div><div class="num pf-v">—</div><h3>Said vs happened</h3><p class="pf-t">Levels priced on past days the model never saw, then checked against what the price really did, with a no-model reference next to it.</p><div class="pf-l">—</div></div>
+      <div class="panel pf-c" id="pfLive"><div class="n num">04 · Live test</div><div class="num pf-v">—</div><h3>Misses published next to hits</h3><p class="pf-t">Live odds scored as their terms end. A correction learned from history is switched on only when it beats the raw model on checks it never saw.</p><div class="pf-l">—</div></div>
+      <div class="panel pf-c" id="pfKeep"><div class="n num">05 · Fair pools</div><div class="num pf-v">—</div><h3>Pool prices kept at the model</h3><p class="pf-t">Every 5 minutes the treasury trades a stale pool back to the engine's fair price, within strict caps, so nobody can pick off cover priced on an old spot.</p><div class="pf-l">—</div></div>
+      <div class="panel pf-c" id="pfOut"><div class="n num">06 · Outside our tests</div><div class="num pf-v">—</div><h3>Real wallets, ours left out</h3><p class="pf-t">Our own test wallets are published and excluded, along with the treasury and anything that signs in from a script.</p><div class="pf-l">—</div></div>
+    </div>
+  </section>
 
   <section id="carry" data-site>
     <div class="sh"><div><h2>Earn funding without the hidden liquidation</h2><p>A long and a short cancel the price, and funding pays one side. The catch every carry trader knows: a sharp move liquidates the perp leg while the hedge stays open, and the neutral position is suddenly naked. Fees in and out can also eat what funding pays.</p></div>

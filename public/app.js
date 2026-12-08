@@ -1454,6 +1454,41 @@ function renderProfile() {
   };
 }
 
+/* proof: live figures, each linked to the data or transaction behind it */
+(() => {
+  const sec = $('#proof'); if (!sec) return;
+  const set = (id, v, l) => { const c = $('#' + id); if (!c) return; if (v != null) c.querySelector('.pf-v').textContent = v; if (l != null) c.querySelector('.pf-l').innerHTML = l; };
+  const pc = x => Math.round(x * 100) + '%', n = x => Number(x).toLocaleString('en');
+  const bars = (said, hap) => `<div class="pf-bar"><div><span>Said</span><i><u style="width:${(said * 100).toFixed(1)}%"></u></i><span class="num">${pc(said)}</span></div><div><span>Happened</span><i><u style="width:${(hap * 100).toFixed(1)}%"></u></i><span class="num">${pc(hap)}</span></div></div>`;
+  const day = s => new Date(s).toUTCString().slice(5, 22) + ' UTC';
+  const load = async () => {
+    const [q, k, r] = await Promise.all([api('/api/quality').catch(() => null), api('/api/keeper').catch(() => null), api('/api/revenue').catch(() => null)]);
+    if (q?.commits?.c) {
+      const c = q.commits;
+      set('pfSeal', n(c.n), `<b>${c.c}</b> seals · last <a href="https://solscan.io/tx/${esc(c.tx)}?cluster=devnet" target="_blank" rel="noopener">on Solscan</a> · <a href="/api/commits/${c.last}" target="_blank" rel="noopener">check the hash</a>`);
+    }
+    const pl = q?.fwd?.posLogged, pr = q?.fwd?.pos?.all;
+    if (pr?.n) set('pfPos', n(pr.n), bars(pr.said, pr.happened) + `<div>${n(pl?.n ?? pr.n)} positions logged</div>`);
+    else if (pl?.n) set('pfPos', n(pl.n), `positions logged · first results <b>${day(pl.next)}</b>`);
+    const b = q?.back?.open?.all;
+    if (b?.n) set('pfHist', n(b.n), bars(b.said, b.happened) + `<div>Brier <b>${b.brier.toFixed(3)}</b> · no-model reference <b>${b.refBrier.toFixed(3)}</b></div>`);
+    const fe = q?.fwd?.engine?.all, fo = q?.fwd?.open?.all, ro = q?.recal?.open;
+    if (fe?.n || fo?.n) {
+      const said = ((fe?.said ?? 0) * (fe?.n ?? 0) + (fo?.said ?? 0) * (fo?.n ?? 0)) / ((fe?.n ?? 0) + (fo?.n ?? 0));
+      const hap = ((fe?.happened ?? 0) * (fe?.n ?? 0) + (fo?.happened ?? 0) * (fo?.n ?? 0)) / ((fe?.n ?? 0) + (fo?.n ?? 0));
+      set('pfLive', n((fe?.n ?? 0) + (fo?.n ?? 0)), bars(said, hap) + (ro ? `<div>Correction ${ro.on ? 'on' : 'off'}: Brier <b>${ro.brierRaw.toFixed(3)} → ${ro.brierCal.toFixed(3)}</b> on ${n(ro.testN)} unseen checks</div>` : ''));
+    }
+    const kl = (k?.log ?? []).filter(x => x.note === 'traded');
+    if (k) {
+      const d1 = kl.filter(x => Date.now() - new Date(x.at) < 864e5).length, last = kl[0];
+      set('pfKeep', n(d1), (last ? `trades in 24 h · last <b>${pc(last.from_price)} → ${pc(last.to_price)}</b>, fair ${pc(last.fair)} · <a href="https://solscan.io/tx/${esc(last.tx)}?cluster=devnet" target="_blank" rel="noopener">tx</a>` : 'trades in 24 h · pools already at the fair price'));
+    }
+    const o = r?.outside;
+    if (o) set('pfOut', n(o.wallets), `wallets · <b>${n(o.trades)}</b> trades · <b>${n(o.claims)}</b> claims · ${n(o.ourWallets)} of ours left out`);
+  };
+  new IntersectionObserver((es, ob) => { if (es.some(e => e.isIntersecting)) { load(); ob.disconnect(); setInterval(load, 120e3); } }, { rootMargin: '400px' }).observe(sec);
+})();
+
 /* how Halley earns: live numbers from its own records */
 (() => {
   const sec = $('#earn'); if (!sec) return;
