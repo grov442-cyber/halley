@@ -358,7 +358,20 @@ CoinGecko after the close, claimed on chain; Pro paid with one wallet signature;
 refused (401). Separately, on a test wallet, the guard added 5.59 USDC of margin by itself to an ETH long opened at
 20× outside Halley, and wrote the alert.
 
-The script lives in the private app repository with the rest of the server code.
+**Run it yourself.** Both scripts are in [`tests/`](tests): they need only Node 24 and `npm install`, no keys, and talk to
+the live site like any browser would. Each run makes a fresh devnet wallet; it signs in from a script, so it is counted
+with our own test wallets and never in the "outside our tests" numbers.
+
+```bash
+npm install
+node tests/e2e.mjs https://halley.live      # the whole path above, about 14 minutes
+node tests/lp-e2e.mjs https://halley.live   # underwriter pool: deposit, read the share, withdraw all
+```
+
+**8 Dec 2026 run:** 39 of 45 steps passed. Two failures came from the Pacifica testnet (rate limit 429 on revoking the
+guard key, so its fill history came back empty); four came from the test itself, which still bought more cover than the
+new margin cap allows. The cap refused it as designed (`over_cover`). The test now checks that refusal first and buys
+within the cap.
 
 ## What was built during the hackathon (from 1 Dec 2026)
 

@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "engines": { "node": ">=24" },
-  "scripts": { "start": "node server.ts" },
+  "scripts": { "start": "node server.ts", "test:e2e": "node tests/e2e.mjs", "test:lp": "node tests/lp-e2e.mjs" },
   "dependencies": {
     "@anchor-lang/core": "^1.0.0",
     "@noble/curves": "^1.9.7",
