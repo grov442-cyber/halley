@@ -355,6 +355,13 @@ impl Env {
     }
 }
 
+fn expect_err<T: std::fmt::Debug>(r: Result<T, String>, want: &str) {
+    match r {
+        Ok(v) => panic!("expected {want}, got Ok({v:?})"),
+        Err(e) => assert!(e.contains(want), "expected {want}, got {e}"),
+    }
+}
+
 fn ready() -> Env {
     let mut e = Env::new();
     e.initialize();
@@ -381,24 +388,24 @@ fn only_the_keeper_lists() {
     let stranger = Keypair::new();
     e.svm.airdrop(&stranger.pubkey(), 10_000_000_000).unwrap();
     let ix = e.create_ix(&stranger.pubkey(), 1, T0 + 86_400, 50 * 100_000_000, DIR_BELOW);
-    assert!(e.send(&[ix], &[&stranger]).unwrap_err().contains("Unauthorized"));
+    expect_err(e.send(&[ix], &[&stranger]), "Unauthorized");
     assert!(e.svm.get_account(&pm_market(1)).is_none());
 }
 
 #[test]
 fn refuses_to_list_through_the_line() {
     let mut e = ready();
-    assert!(e.create(61, DIR_BELOW, 86_400).unwrap_err().contains("AlreadyCrossed"));
-    assert!(e.create(59, DIR_ABOVE, 86_400).unwrap_err().contains("AlreadyCrossed"));
+    expect_err(e.create(61, DIR_BELOW, 86_400), "AlreadyCrossed");
+    expect_err(e.create(59, DIR_ABOVE, 86_400), "AlreadyCrossed");
 }
 
 #[test]
 fn refuses_stale_or_partial_prices() {
     let mut e = ready();
     e.set_time(T0 + 120);
-    assert!(e.create(50, DIR_BELOW, 86_400).unwrap_err().contains("StalePrice"));
+    expect_err(e.create(50, DIR_BELOW, 86_400), "StalePrice");
     e.set_price(60 * 100_000_000, 2_000_000, T0 + 120, false);
-    assert!(e.create(50, DIR_BELOW, 86_400).unwrap_err().contains("NotFullyVerified"));
+    expect_err(e.create(50, DIR_BELOW, 86_400), "NotFullyVerified");
 }
 
 #[test]
@@ -406,14 +413,14 @@ fn refuses_a_fake_price_account() {
     let mut e = ready();
     let fake = Account { lamports: 10_000_000, data: price_data(60 * 100_000_000, 1, T0, true), owner: Pubkey::new_unique(), executable: false, rent_epoch: 0 };
     e.svm.set_account(e.price, fake).unwrap();
-    assert!(e.create(50, DIR_BELOW, 86_400).unwrap_err().contains("BadPriceAccount"));
+    expect_err(e.create(50, DIR_BELOW, 86_400), "BadPriceAccount");
 }
 
 #[test]
 fn refuses_wide_confidence() {
     let mut e = ready();
     e.set_price(60 * 100_000_000, 7 * 100_000_000, T0, true);
-    assert!(e.create(50, DIR_BELOW, 86_400).unwrap_err().contains("ConfidenceTooWide"));
+    expect_err(e.create(50, DIR_BELOW, 86_400), "ConfidenceTooWide");
 }
 
 #[test]
@@ -422,14 +429,14 @@ fn records_a_touch_from_anyone() {
     let m = e.create(50, DIR_BELOW, 86_400).unwrap();
     e.set_time(T0 + 3_600);
     e.set_price(55 * 100_000_000, 1_000_000, T0 + 3_600, true);
-    assert!(e.record(&m).unwrap_err().contains("NotCrossed"));
+    expect_err(e.record(&m), "NotCrossed");
     e.set_price(4_990_000_000, 1_000_000, T0 + 3_601, true);
     e.record(&m).unwrap();
     let t = e.touch_state(&m);
     assert!(t.touched);
     assert_eq!(t.touch_price, 4_990_000_000);
     assert_eq!(t.touch_publish_ts, T0 + 3_601);
-    assert!(e.record(&m).unwrap_err().contains("AlreadyTouched"));
+    expect_err(e.record(&m), "AlreadyTouched");
 }
 
 #[test]
@@ -438,7 +445,7 @@ fn ignores_touches_outside_the_window() {
     let m = e.create(50, DIR_BELOW, 3_600).unwrap();
     e.set_time(T0 + 4_000);
     e.set_price(40 * 100_000_000, 1_000_000, T0 + 3_700, true);
-    assert!(e.record(&m).unwrap_err().contains("OutsideWindow"));
+    expect_err(e.record(&m), "OutsideWindow");
 }
 
 #[test]
@@ -448,12 +455,12 @@ fn resolves_yes_after_a_touch() {
     e.set_price(49 * 100_000_000, 1_000_000, T0 + 100, true);
     e.set_time(T0 + 100);
     e.record(&m).unwrap();
-    assert!(e.resolve(&m).unwrap_err().contains("TooEarly"));
+    expect_err(e.resolve(&m), "TooEarly");
     e.set_time(T0 + 3_600);
     e.resolve(&m).unwrap();
     assert_eq!(e.touch_state(&m).outcome, OUTCOME_YES);
     assert_eq!(e.market_resolved(&m), (true, 1));
-    assert!(e.resolve(&m).unwrap_err().contains("AlreadySettled"));
+    expect_err(e.resolve(&m), "AlreadySettled");
 }
 
 #[test]
@@ -461,7 +468,7 @@ fn resolves_no_only_after_grace() {
     let mut e = ready();
     let m = e.create(50, DIR_BELOW, 3_600).unwrap();
     e.set_time(T0 + 3_600 + 599);
-    assert!(e.resolve(&m).unwrap_err().contains("TooEarly"));
+    expect_err(e.resolve(&m), "TooEarly");
     e.set_time(T0 + 3_600 + 600);
     e.resolve(&m).unwrap();
     assert_eq!(e.touch_state(&m).outcome, OUTCOME_NO);
@@ -496,7 +503,7 @@ fn pays_at_the_touch_and_claims_at_expiry() {
     // before the touch: refused
     let ix = e.pay_ix(&m, &user.pubkey(), yes);
     let u = user.insecure_clone();
-    assert!(e.send(&[ix], &[&u]).unwrap_err().contains("NotTouched"));
+    expect_err(e.send(&[ix], &[&u]), "NotTouched");
 
     e.set_time(T0 + 200);
     e.set_price(4_900_000_000, 1_000_000, T0 + 200, true);
@@ -527,7 +534,7 @@ fn reserve_cannot_overpay() {
     e.record(&m).unwrap();
     let ix = e.pay_ix(&m, &user.pubkey(), yes);
     let u = user.insecure_clone();
-    assert!(e.send(&[ix], &[&u]).unwrap_err().contains("ReserveEmpty"));
+    expect_err(e.send(&[ix], &[&u]), "ReserveEmpty");
 }
 
 #[test]
@@ -540,7 +547,7 @@ fn claim_needs_a_yes() {
     let ym = yes_mint(&m);
     e.ensure_ata(&auth, &ym);
     let ix = e.claim_ix(&m);
-    assert!(e.send(&[ix], &[]).unwrap_err().contains("NotYes"));
+    expect_err(e.send(&[ix], &[]), "NotYes");
 }
 
 #[test]
@@ -563,5 +570,5 @@ fn paused_config_stops_listing() {
         data: halley::instruction::SetConfig { keeper: k, grace_secs: 600, paused: true }.data(),
     };
     e.send(&[ix], &[]).unwrap();
-    assert!(e.create(50, DIR_BELOW, 86_400).unwrap_err().contains("Paused"));
+    expect_err(e.create(50, DIR_BELOW, 86_400), "Paused");
 }
