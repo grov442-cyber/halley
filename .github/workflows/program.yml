@@ -1,7 +1,7 @@
 name: program
 on:
   push:
-    paths: ["programs/**", "Cargo.toml", "Anchor.toml", ".github/workflows/program.yml"]
+    paths: ["programs/**", "tests-program/**", "ci/**", "Cargo.toml", "Anchor.toml", ".github/workflows/program.yml"]
   workflow_dispatch:
 permissions: { contents: write }
 jobs:
@@ -18,25 +18,13 @@ jobs:
             ~/.cache/solana
             ~/.cargo/registry
             ~/.cargo/git
-            target
-          key: sbf-${{ env.AGAVE }}-${{ hashFiles('**/Cargo.toml') }}
+          key: sbf-${{ env.AGAVE }}-v2
       - name: Install the Solana toolchain (Anza)
         run: |
           [ -x ~/.local/share/solana/install/active_release/bin/solana ] || sh -c "$(curl -sSfL https://release.anza.xyz/$AGAVE/install)"
           echo "$HOME/.local/share/solana/install/active_release/bin" >> $GITHUB_PATH
-      - name: Rule tests (host)
-        run: cargo test -p halley --lib
-      - name: Build the program (SBF)
-        run: cargo build-sbf --tools-version v1.51 --manifest-path programs/halley/Cargo.toml
-      - name: Dump pm-AMM and Metaplex token metadata from devnet
-        run: |
-          mkdir -p programs/halley/tests/fixtures
-          solana program dump -u devnet GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y programs/halley/tests/fixtures/pm_amm.so
-          solana program dump -u devnet metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s programs/halley/tests/fixtures/mpl_token_metadata.so
-      - name: End-to-end tests (LiteSVM, real pm-AMM)
-        run: cargo test -p halley --test guard -- --test-threads=1
-      - name: Hash
-        run: sha256sum target/deploy/halley.so | tee target/deploy/halley.so.sha256
+      - name: Build and test (ci/program.sh)
+        run: bash ci/program.sh
       - uses: actions/upload-artifact@v4
         with: { name: halley-program, path: "target/deploy/halley.so*" }
       - name: Publish build (main only)
