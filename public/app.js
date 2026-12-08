@@ -560,9 +560,11 @@ function renderMV() {
     m.outcome ? [m.kind === 'touch' ? (m.dir === 'below' ? 'Lowest CoinGecko price' : 'Highest CoinGecko price') : 'CoinGecko price at close', fmtPx(m.settlePrice) + (m.settleProof?.at ? ` · ${m.settleProof.from ?? ''} ${new Date(m.settleProof.at).toUTCString().slice(17, 22)} UTC` : '')] : ['Settles on', m.kind === 'touch' ? 'CoinGecko low/high over the period' : 'CoinGecko price at close'],
     m.touchedAt ? ['Level touched', `${fmtPx(m.touchPrice)} · ${new Date(m.touchedAt).toUTCString().slice(5, 22)} UTC`] : null,
     ['Trades through Halley', String(m.trades ?? 0)],
+    m.exit?.length > 1 ? ['Sell 10 YES now → near the close', `${m.exit[0].usdc.toFixed(2)} → ${m.exit[m.exit.length - 1].usdc.toFixed(2)} mUSDC`] : null,
     pos ? ['Your position', `${pos.yes ? pos.yes.toFixed(2) + ' YES' : ''}${pos.yes && pos.no ? ' · ' : ''}${pos.no ? pos.no.toFixed(2) + ' NO' : ''}`] : null,
   ].filter(Boolean);
-  $('#mkFacts').innerHTML = facts.map(([k, v]) => `<div><span>${esc(k)}</span><span class="num">${esc(v)}</span></div>`).join('');
+  $('#mkFacts').innerHTML = facts.map(([k, v]) => `<div><span>${esc(k)}</span><span class="num">${esc(v)}</span></div>`).join('')
+    + (m.exit?.length > 1 ? `<div class="mk-exit t3">Exit clock: the pool thins as the close nears, so the same YES sells for less even at the same price. ${m.exit.map(e => `${e.inMin ? (e.inMin < 120 ? e.inMin + ' min' : Math.round(e.inMin / 60) + ' h') : 'now'}: ${e.usdc.toFixed(2)}`).join(' · ')} mUSDC for 10 YES.</div>` : '');
   const win = m.outcome && pos && (m.outcome === 'yes' ? pos.yes : pos.no) > 0;
   $('#mkTrade').innerHTML = touched
     ? `<div class="t3 mk-q">The level was touched at ${esc(fmtPx(m.touchPrice))}. YES pays at the close; cover is no longer sold on this market.</div>`
@@ -1123,13 +1125,31 @@ function qaChart(bins) {
   }
   return s + `<text x="${W - R}" y="${T + 10}" text-anchor="end">dashed: perfect</text></svg>`;
 }
+// the correction learned from earlier checks, scored only on later checks it never saw
+function qaRecal(model) {
+  const r = QA.recal?.[model];
+  if (!r) return '';
+  const b4 = x => x.toFixed(4), gain = 1 - r.brierCal / r.brierRaw;
+  const ci = r.diffLo != null ? `<small>95% range of the change: ${r.diffLo > 0 ? '+' : ''}${b4(r.diffLo)} to ${r.diffHi > 0 ? '+' : ''}${b4(r.diffHi)}</small>` : '';
+  return `<div class="qa-t qa-recal"><h4>Correction learned from the record</h4>
+    <p class="t3">Fit on the ${esc(r.fitOn)} (${r.trainN.toLocaleString('en')} checks), scored on the ${esc(r.testOn)} (${r.testN.toLocaleString('en')} checks). Lower Brier is better.</p>
+    <div class="qa-m">
+      <div><span>Raw odds</span><b>${b4(r.brierRaw)}</b><small>said ${p1(r.saidRaw)}, happened ${p1(r.happened)}</small></div>
+      <div><span>Corrected odds</span><b class="${gain > 0 ? '' : 'v-hi'}">${b4(r.brierCal)}</b><small>said ${p1(r.saidCal)}, ${gain > 0 ? 'better' : 'worse'} by ${Math.abs(Math.round(gain * 100))}%</small>${ci}</div>
+      <div><span>No model</span><b>${b4(r.brierRef)}</b><small>share touched at that term and distance</small></div>
+      <div><span>Used for prices</span><b>${r.on ? 'Yes' : 'No'}</b><small>${r.on ? 'cover and leverage limits use the corrected odds' : 'it did not beat the raw odds on unseen checks'}</small></div>
+    </div></div>`;
+}
 function renderQA() {
   if (!QA) return;
   const box = $('#qa'), back = qaTab === 'back';
-  const g = back ? QA.back.open : QA.fwd[qaModel] ?? QA.fwd.engine ?? QA.fwd.open;
+  const g = back ? QA.back.open : qaModel === 'pos' ? QA.fwd.pos : QA.fwd[qaModel] ?? QA.fwd.engine ?? QA.fwd.open;
   const m = QA.method, pr = QA.back.progress;
-  const models = back ? '' : `<div class="seg" id="qaModel" role="group" aria-label="Model"><span class="pill"></span><button data-d="engine" aria-pressed="${qaModel === 'engine'}">Halley engine</button><button data-d="open" aria-pressed="${qaModel === 'open'}">Open model</button></div>`;
-  const intro = back
+  const models = back ? '' : `<div class="seg" id="qaModel" role="group" aria-label="Model"><span class="pill"></span><button data-d="engine" aria-pressed="${qaModel === 'engine'}">Halley engine</button><button data-d="open" aria-pressed="${qaModel === 'open'}">Open model</button><button data-d="pos" aria-pressed="${qaModel === 'pos'}">Real positions</button></div>`;
+  const pl = QA.fwd.posLogged;
+  const intro = !back && qaModel === 'pos'
+    ? `Every 6 hours Halley reads the open Jupiter Perps positions of this week's top traders and the engine prices the chance each one's liquidation price is touched within 24 hours. The odds go on Solana before the day plays out. Real traders, real leverage, not levels we picked. ${pl?.n ? `${pl.n.toLocaleString('en')} positions logged so far${pl.next ? `, next results ${dt(pl.next)}` : ''}.` : 'The first round is running.'}`
+    : back
     ? `The open model, the one that prices any CoinGecko token, replayed over the last ${Math.round(QA.method ? 87 : 87)} days on ${m.back.length} coins. At each date it only had prices up to that date. ${pr.running ? (pr.total ? `Running now: ${pr.done.toLocaleString('en')} of ${pr.total.toLocaleString('en')} checks.` : 'Loading prices for the run.') : ''}`
     : `From ${QA.fwd.since ? dt(QA.fwd.since) : 'today'}, every ${m.every} both models price the same levels on ${m.fwdOpen.length} coins. Each check is scored when its term ends. ${QA.fwd.logged.toLocaleString('en')} logged so far${QA.fwd.nextDue ? `, next results ${dt(QA.fwd.nextDue)}` : ''}.`;
   if (!g?.all) {
@@ -1164,6 +1184,8 @@ function renderQA() {
       <div><h4>Touched although we said under 3%</h4><ul>${g.surprises.length ? g.surprises.map(x => `<li><span>${lvl(x)}</span><b>${p1(x.p)}</b></li>`).join('') : '<li><span>None so far.</span></li>'}</ul></div>
       <div><h4>Held although we said over 60%</h4><ul>${g.noShows.length ? g.noShows.map(x => `<li><span>${lvl(x)}</span><b>${p1(x.p)}</b></li>`).join('') : '<li><span>None so far.</span></li>'}</ul></div>
     </div>
+    ${qaRecal(back ? 'open' : qaModel)}
+    ${!back && QA.commits?.c ? `<p class="qa-note">Pre-registered on Solana: ${QA.commits.n.toLocaleString('en')} live checks in ${QA.commits.c} memo transactions, each sent before any of its checks could be scored. <a class="lnk" target="_blank" rel="noopener" href="https://solscan.io/tx/${esc(QA.commits.tx)}?cluster=devnet">Latest memo</a> · <a class="lnk" target="_blank" rel="noopener" href="/api/commits/${QA.commits.last}">its checks, to hash yourself</a></p>` : ''}
     <p class="qa-note">How it is scored. Levels at ${m.levels[24].map(v => v * 100 + '%').join(', ')} up and down for 24 hours and ${m.levels[168].map(v => v * 100 + '%').join(', ')} for 7 days. A level counts as touched if any hourly high or low from CoinGecko reaches it, the same rule policies settle on. "Better than no model" compares the Brier score with a reference that, in hindsight, always says the share of levels that got touched at that distance and term, up or down alike. Beating it is a high bar; above zero means the odds carry real information about each case. The bars around each dot are the 90% range the result could land in by chance; a verdict is given only with 15 or more checks.${back ? ' The engine itself cannot be replayed: for the coins it models it always prices from its latest data, so it is tested only live.' : ''}</p>`;
   if (!back) seg($('#qaModel'), b => { qaModel = b.dataset.d; renderQA(); });
 }
@@ -1442,6 +1464,7 @@ function renderProfile() {
       $('#evPro').textContent = mu(r.earned.pro); $('#evProN').textContent = r.pro.active; $('#evPrice').textContent = r.model.pro.price;
       $('#evTot').textContent = mu(r.earned.total) + ' mUSDC'; $('#ev7').textContent = mu(r.earned.creator7d) + ' mUSDC';
       $('#evMk').textContent = r.markets.opened.toLocaleString('en'); $('#evTr').textContent = r.volume.traders.toLocaleString('en');
+      if (r.outside) $('#evOut').textContent = `${r.outside.wallets} wallets · ${r.outside.trades} trades`;
       if (r.treasury) $('#evTreas').href = `https://solscan.io/account/${r.treasury}?cluster=devnet`;
     } catch {}
   };

@@ -105,6 +105,34 @@ export async function migrate() {
     created_at timestamptz not null default now(),
     seen_at timestamptz not null default now()
   )`);
+  await q(`alter table accounts add column if not exists client text`);
+  await q(`create table if not exists commits (
+    id serial primary key,
+    at timestamptz not null default now(),
+    kind text not null,
+    first_id bigint not null,
+    last_id bigint not null,
+    n int not null,
+    hash text not null,
+    tx text,
+    first_due timestamptz
+  )`);
+  await q(`create table if not exists keeper (
+    id serial primary key,
+    at timestamptz not null default now(),
+    pda text not null,
+    fair double precision,
+    target double precision,
+    from_price double precision,
+    to_price double precision,
+    dir text,
+    usdc double precision,
+    tx text,
+    note text
+  )`);
+  await q(`alter table checks drop constraint if exists checks_run_check`);
+  await q(`alter table checks add constraint checks_run_check check (run in ('back','fwd','pos'))`);
+  await q(`update commits set kind = 'late' where id = 1 and n = 3192 and kind = 'checks'`);
   await q(`create table if not exists acct_watches (
     id serial primary key,
     owner text not null references accounts(address) on delete cascade,

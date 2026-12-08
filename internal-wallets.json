@@ -1,0 +1,20 @@
+{
+ "about": "Wallets run by the Halley team: end-to-end test wallets made by our own scripts and the browser wallets we test the site with. Halley's treasury and any wallet that signs in from a script (not a browser or Telegram) are added automatically. Stats marked 'outside' leave all of them out.",
+ "wallets": [
+  "4ry4p55T58MyHShsfQajqWAX3ZRGXw14wSHGerHwMr2W",
+  "6oLFnzYwiuBzdAzUxbYocRV8HE8W4pYaeW8UADngBrPG",
+  "8YwtftXJ95e8Sq31CSQTgkQe3KyucDKxgdpNGD7H7dVc",
+  "8p9RrcAWe9nMPXRQjAekNtc4WFrDjFS77QooEtwXy1zr",
+  "8v7wPczhz9o1kWf7oKjRGeAccM7Gz3ZrDQswX5iuM6qu",
+  "9RY6zMCFHgTQ68a6UCrbENAbazQha9supdj3PaeJZmSb",
+  "Ar6cqoVREMX5MWr2XEfBCcEcL4UBj9ejUwoXN3mbQbRf",
+  "Bw1NS6pWQDaF9batLkquGE9Jy9BfFqg6kbHj1qtjNJEu",
+  "C91w6E7fttyX91JJTAYaYUE48Wu9HDtG8Envyb8YbMwy",
+  "DRvsbpP1NVBnUVzYYGbpVdivAVcBqcjmfmetjunFTwBW",
+  "rj39Acoh9eQPJWXbNZcgTQLNwf8sjf9C92hzif5i6aM",
+  "E5L3YvHuKEueoDc8eHQqgSm1uL9VdLNwd2pdz877LsKk",
+  "6GPE7ojWf84U2ZTn6jjCSmC9cX4ge4AbofJzcpi12D65",
+  "Ax2MQFtGk1ppgydxuKsYgxGgqpBWcjTQ8pe94BJVXZqs",
+  "9MK2F9YMshpTNHGRGR18RL1b3LtongEZWyYS3TjSiakT"
+ ]
+}

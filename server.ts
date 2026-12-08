@@ -3,10 +3,12 @@
 // Env: COINGECKO_API_KEY, COINGECKO_PLAN=pro|demo, ENGINE_URL, ENGINE_KEY (optional), PORT.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFile, stat } from "node:fs/promises";
-import { createHmac, createPublicKey, randomBytes, timingSafeEqual, verify as edVerify } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createHash, createHmac, createPublicKey, randomBytes, timingSafeEqual, verify as edVerify } from "node:crypto";
 import { extname, join, normalize } from "node:path";
 import { createRequire } from "node:module";
 import { q, migrate, pool } from "./db.ts";
+const dbq = q;
 import { initLadder } from "./ladder.ts";
 import { initLp, seedWithLoad } from "./lp.ts";
 const chain = createRequire(import.meta.url)("./chain.cjs");
@@ -345,11 +347,15 @@ const engineName = (a: Asset) => a.engine ?? "X" + (a.mint ?? a.key.replace(/[^A
 /* ---------------- risk on the engine (open model on CoinGecko history for the long tail) ---------------- */
 const MM = 0.005, MAX_RISK = 0.05;
 async function riskOf(a: Asset, side: "long" | "short", entry: number, leverage: number, hours: number, closes?: number[], maxRisk = MAX_RISK) {
-  const body: any = { asset: engineName(a), spot: a.price, entry, leverage, side, hours, maintenanceMargin: MM, maxRisk };
+  const k = recalOn(a.engine ? "engine" : "open");
+  // with recalibration on, the leverage limit is asked at the raw odds that map to maxRisk after recalibration
+  const rawMax = k ? clampP(sigm((logit(maxRisk) - k.a) / k.b)) : maxRisk;
+  const body: any = { asset: engineName(a), spot: a.price, entry, leverage, side, hours, maintenanceMargin: MM, maxRisk: rawMax };
   if (!a.engine) body.dailyCloses = (closes ?? await assetCloses(a)).slice(-400);
   const r = await engine("/v1/risk", body);
   if (!r || !Number.isFinite(r.touchProbability)) throw unavailable();
-  return { liquidationPrice: r.liquidationPrice, touch: r.touchProbability,
+  const raw = r.touchProbability, touch = k ? plattOf(k, raw) : raw;
+  return { liquidationPrice: r.liquidationPrice, touch, touchRaw: raw, recalibrated: Boolean(k),
     maxLeverage: r.maxLeverageForRisk ?? null, source: r.source ?? "engine", calibration: r.calibration ?? null };
 }
 /** Chance the price touches `barrier` before `hours` pass. The barrier is posed to the engine as a liquidation level. */
@@ -1583,6 +1589,40 @@ async function fairNow(m: any): Promise<{ p: number | null; why?: string }> {
   if (!r || !Number.isFinite(r.above)) throw unavailable();
   return { p: m.dir === "above" ? r.above : r.below };
 }
+/* keeper: every 5 minutes each live policy is priced again (the engine's odds now, recalibrated, plus the premium load).
+   Where the pool sits more than 2 points or a fifth away, the treasury trades it back: at most 25 mUSDC a market and
+   100 a run, never below a 400 mUSDC floor, never in a policy's last 15 minutes or after its level is touched.
+   Every trade is logged at /api/keeper. Keeper trades are Halley's own and never count as volume. */
+const KEEP = { everyMin: 5, perMarket: 25, perRun: 100, floor: 400, lastMin: 15 };
+let keepBusy = false;
+async function keeperRun() {
+  if (!pool || keepBusy || process.env.KEEPER_OFF) return;
+  keepBusy = true;
+  try {
+    const rows = await q(`select * from markets where kind = 'touch' and settled_at is null and touched_at is null and end_at > now() + interval '${KEEP.lastMin} minutes'`);
+    if (!rows.length) return;
+    const states = await chainState(rows.map((r: any) => r.pda));
+    let spent = 0, bal = Number(await chain.treasuryUsdc().catch(() => 0)) || 0;
+    for (const m of rows) {
+      const st = states.get(m.pda); if (!st || st.resolved || st.price == null) continue;
+      let f: { p: number | null };
+      try { f = await fairNow(m); } catch { continue; }
+      if (f.p == null || f.p >= 0.99) continue;
+      const target = Math.min(0.99, f.p + Math.min(0.015, f.p * 0.25));
+      if (Math.abs(st.price - target) <= Math.max(0.02, target * 0.2)) continue;
+      const room = Math.min(KEEP.perMarket, KEEP.perRun - spent, bal - KEEP.floor);
+      if (room < 1) break;
+      let r: any;
+      try { r = await chain.keeperNudge(m.pda, target, room); }
+      catch (e) { r = { note: "error: " + String((e as Error)?.message ?? e).split("\n")[0].slice(0, 120), from: st.price }; }
+      if (r.usdc) { spent += r.usdc; bal -= r.usdc; }
+      if (r.note !== "small") await q(`insert into keeper (pda, fair, target, from_price, to_price, dir, usdc, tx, note) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [m.pda, f.p, target, r.from ?? st.price, r.to ?? null, r.dir ?? null, r.usdc ?? null, r.tx ?? null, r.note]);
+    }
+    if (spent) { cache.forEach((_, k) => { if (k.startsWith("cs:")) cache.delete(k); }); console.log("keeper", spent.toFixed(2), "mUSDC"); }
+  } finally { keepBusy = false; }
+}
+setInterval(() => keeperRun().catch(e => console.error("keeper", e?.message)), KEEP.everyMin * 60e3);
 async function underwrite() {
   const rows = (await listMarkets("live", null)).filter((m: any) => m.crowd != null).slice(0, 24);
   const out = [];
@@ -1789,6 +1829,9 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
       if (!t || typeof b.signature !== "string") throw new HttpError(401, "expired");
       const ok = verifyEd25519(t.address, Buffer.from(t.message), Buffer.from(b.signature, "base64"));
       if (!ok) throw new HttpError(401, "bad_signature");
+      // how the wallet first signed in: a browser, or a script (our end-to-end tests run from node); scripts count as ours
+      const ua = String(req.headers["user-agent"] ?? ""), client = /Mozilla\//.test(ua) ? "browser" : "script";
+      await dbq(`insert into accounts (address, client) values ($1,$2) on conflict (address) do update set client = coalesce(accounts.client, excluded.client)`, [t.address, client]).catch(() => {});
       const sess = token({ address: t.address, exp: Date.now() + 7 * 864e5 });
       return send(res, 200, { address: t.address }, { "set-cookie": COOKIE(sess, 7 * 86400) });
     }
@@ -1838,7 +1881,11 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
     case "/api/check": return send(res, 200, await checkTrade(Object.fromEntries(q)));
     case "/api/insure": { if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await openInsurance(me, await body(req))); }
     case "/api/assets": return send(res, 200, { engine: [...(await universe())].sort() }, { "cache-control": "public, max-age=3600" });
-    case "/api/market": return send(res, 200, await getMarket(q.get("pda") ?? ""));
+    case "/api/market": {
+      const m: any = await getMarket(q.get("pda") ?? "");
+      const exit = m.crowd != null && !m.touchedAt ? await cached("exit:" + m.pda, 60e3, () => chain.exitClock(m.pda, 10)).catch(() => null) : null;
+      return send(res, 200, { ...m, exit });
+    }
     case "/api/pacifica": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await pacState(me), { "cache-control": "no-store" }); }
     case "/api/pacifica/fund": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await pacFund(me)); }
     case "/api/pacifica/prepare": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await pacPrepare(me, await body(req))); }
@@ -1895,6 +1942,9 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
       return res.end(ogSvg(m));
     }
     default: {
+      if (url.pathname === "/api/keeper") return send(res, 200, await cached("keeper", 30e3, async () => ({ rules: KEEP,
+        log: await dbq(`select k.at, k.pda, m.question, k.fair, k.target, k.from_price, k.to_price, k.dir, k.usdc, k.tx, k.note from keeper k left join markets m on m.pda = k.pda order by k.id desc limit 60`) })));
+      if (url.pathname === "/api/commits" || url.pathname.startsWith("/api/commits/")) return send(res, 200, await commitsApi(url.pathname), { "cache-control": "no-store" });
       if (url.pathname === "/api/account" || url.pathname.startsWith("/api/account/")) return send(res, 200, await accountApi(req, url.pathname, url), { "cache-control": "no-store" });
       const am = url.pathname.match(/^\/api\/actions\/m\/([1-9A-HJ-NP-Za-km-z]{32,44})$/);
       if (am) {
@@ -2397,12 +2447,43 @@ async function forwardRound() {
       } catch (e) { console.error("qa fwd", sym, model, (e as Error)?.message); }
     }
   } finally { fwdRunning = false; }
+  await commitChecks().catch(e => console.error("commit", e?.message));   // on Solana minutes after the round, long before any term ends
 }
 let resolving = false;
+/* Real positions, pre-registered (the method Capped uses on Jupiter): every 6 hours the open Jupiter Perps positions of
+   this week's top traders are read, the engine prices the chance each one's liquidation price is touched within 24 hours,
+   and the odds go on Solana with the other checks. A day later CoinGecko's hourly path says whether it was touched. These
+   are real traders' real leverage, not a grid of levels we chose. Raw odds are logged, as for every check. */
+let posRunning = false;
+async function positionRound() {
+  if (!pool || posRunning || !CG_KEY) return;
+  posRunning = true;
+  try {
+    const made = new Date(), due = new Date(+made + 24 * 3600e3);
+    const wallets = (await venues.examples().catch(() => [])).slice(0, 30);
+    let n = 0;
+    for (const w of wallets) {
+      const ps = await venues.positionsOf(w.address).then((r: any) => r.positions.filter((p: any) => p.venue === "jupiter")).catch(() => []);
+      for (const p of ps) {
+        const spot = Number(p.mark), level = Number(p.liquidationPrice), sym = String(p.coin).toUpperCase();
+        if (!(spot > 0 && level > 0) || !["SOL", "BTC", "ETH"].includes(sym)) continue;
+        const pr = await qaTouch(sym, "engine", spot, level, 24).catch(() => null);
+        if (pr == null) continue;
+        await q(`insert into checks (run, model, asset, made_at, spot, level, dist, hours, p, due_at) values ('pos','engine',$1,$2,$3,$4,$5,24,$6,$7) on conflict do nothing`,
+          [sym, made, spot, level, level / spot - 1, pr, due]);
+        n++;
+      }
+    }
+    console.log("pos round", wallets.length, "wallets", n, "positions");
+  } finally { posRunning = false; }
+  await commitChecks().catch(e => console.error("commit", e?.message));
+}
+setTimeout(() => positionRound().catch(e => console.error("pos", e?.message)), 4 * 60e3);
+setInterval(() => positionRound().catch(e => console.error("pos", e?.message)), 6 * 3600e3);
 async function resolveChecks() {
   if (resolving || !pool || !CG_KEY) return; resolving = true;
   try {
-    const due = await q(`select * from checks where run = 'fwd' and touched is null and due_at < now() - interval '90 minutes' order by due_at limit 600`);
+    const due = await q(`select * from checks where run in ('fwd','pos') and touched is null and due_at < now() - interval '90 minutes' order by due_at limit 600`);
     const byAsset = new Map<string, any[]>();
     for (const r of due) (byAsset.get(r.asset) ?? byAsset.set(r.asset, []).get(r.asset)!).push(r);
     for (const [sym, rows] of byAsset) {
@@ -2448,6 +2529,128 @@ function score(rows: any[]) {
   });
   return { n, said: sp / n, happened: hits / n, brier: brier / n, refBrier: ref / n, skill: ref ? 1 - brier / ref : null, bins };
 }
+
+/* ---------------- recalibration: the odds as the record says they should be ----------------
+   Platt scaling, p' = 1 / (1 + exp(-(a + b·logit p))), fit by logistic regression on checks that already ended.
+   Each model is fit on earlier checks and scored on later ones it never saw (open model: fit on the replay of history,
+   scored on the live test; engine: fit on the first 60% of its live checks by time, scored on the rest). It is used
+   for prices only when it beats the raw odds on those later checks. The checks themselves always log the raw odds. */
+type Platt = { a: number; b: number };
+const RECAL: Record<"engine" | "open", any> = { engine: null, open: null };
+const clampP = (p: number) => Math.min(1 - 1e-4, Math.max(1e-4, p));
+const logit = (p: number) => { const c = clampP(p); return Math.log(c / (1 - c)); };
+const sigm = (x: number) => 1 / (1 + Math.exp(-x));
+const plattOf = (k: Platt, p: number) => sigm(k.a + k.b * logit(p));
+function fitPlatt(rows: { p: number; y: number }[]): Platt {
+  let a = 0, b = 1; const LAM = 2;
+  for (let it = 0; it < 100; it++) {
+    let ga = 0, gb = 0, haa = 0, hab = 0, hbb = 0;
+    for (const r of rows) { const x = logit(r.p), q = sigm(a + b * x), w = q * (1 - q), e = q - r.y; ga += e; gb += e * x; haa += w; hab += w * x; hbb += w * x * x; }
+    // a light pull toward "no change" (a = 0, b = 1) keeps the fit sane when the checks are few or separable
+    ga += LAM * a; gb += LAM * (b - 1); haa += LAM; hbb += LAM;
+    const det = haa * hbb - hab * hab; if (!(Math.abs(det) > 1e-12)) break;
+    let da = (hbb * ga - hab * gb) / det, db = (haa * gb - hab * ga) / det;
+    const step = Math.max(Math.abs(da), Math.abs(db)); if (step > 1) { da /= step; db /= step; }
+    a -= da; b -= db; if (Math.abs(da) + Math.abs(db) < 1e-8) break;
+  }
+  return { a, b };
+}
+function recalScore(train: any[], test: any[]) {
+  const y = (r: any) => r.touched ? 1 : 0;
+  const k = fitPlatt(train.map(r => ({ p: r.p, y: y(r) })));
+  // honest reference: the share touched at the same term and distance in the training checks only
+  const base = new Map<string, { n: number; k: number }>(), bk = (r: any) => `${r.hours}|${Math.round(Math.abs(r.dist) * 100)}`;
+  for (const r of train) { const b = base.get(bk(r)) ?? { n: 0, k: 0 }; b.n++; b.k += y(r); base.set(bk(r), b); }
+  const ref = (r: any) => { const b = base.get(bk(r)); return b ? (b.k + 0.5) / (b.n + 1) : 0.5; };
+  const err = test.map(r => ({ raw: (r.p - y(r)) ** 2, cal: (plattOf(k, r.p) - y(r)) ** 2, ref: (ref(r) - y(r)) ** 2, g: String(r.made_at).slice(0, 13) }));
+  const mean = (xs: any[], f: (e: any) => number) => xs.reduce((s, e) => s + f(e), 0) / (xs.length || 1);
+  // 95% interval of (recalibrated - raw) Brier, resampling whole rounds: checks logged at the same time move together
+  const groups = [...new Map(err.map(e => [e.g, [] as any[]])).keys()].map(g => err.filter(e => e.g === g));
+  const diffs: number[] = [];
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 400 && groups.length; i++) {
+    const pick = groups.map(() => groups[Math.floor(rnd() * groups.length)]).flat();
+    diffs.push(mean(pick, e => e.cal) - mean(pick, e => e.raw));
+  }
+  diffs.sort((x, z) => x - z);
+  return { k, trainN: train.length, testN: test.length, brierRaw: mean(err, e => e.raw), brierCal: mean(err, e => e.cal), brierRef: mean(err, e => e.ref),
+    diffLo: diffs[Math.floor(diffs.length * 0.025)] ?? null, diffHi: diffs[Math.floor(diffs.length * 0.975)] ?? null,
+    saidRaw: mean(test, r => r.p), saidCal: mean(test, r => plattOf(k, r.p)), happened: mean(test, r => y(r)) };
+}
+
+/* ---------------- pre-registered forecasts: every live check is hashed onto Solana before its term ends ----------------
+   Once an hour the new live checks (both models) are written one per line in a fixed format, hashed with SHA-256, and
+   the hash goes into a memo transaction from the treasury. /api/commits/<id> gives back the exact lines: hash them
+   and compare with the memo on Solscan. The block time is before the first check could be scored, so the odds were on
+   record before anyone knew the outcome. */
+const commitLine = (r: any) => [r.id, r.model, r.asset, new Date(r.made_at).toISOString(), r.spot, r.level, r.hours, r.p, new Date(r.due_at).toISOString()].join("|");
+let commitBusy = false;
+async function commitChecks() {
+  if (!pool || commitBusy) return;
+  commitBusy = true;
+  try {
+    const [{ last }] = await q(`select coalesce(max(last_id), 0)::bigint last from commits where tx is not null`);
+    // only fresh checks: made in the last two hours, so no part of their term had played out when the hash was sent
+    const cut = new Date();
+    const rows = await q(`select id, model, asset, made_at, spot, level, hours, p, due_at from checks where run in ('fwd','pos') and id > $1 and made_at > $2::timestamptz - interval '2 hours' order by id limit 5000`, [last, cut]);
+    if (!rows.length) return;
+    const lines = rows.map(commitLine).join("\n"), hash = createHash("sha256").update(lines).digest("hex");
+    const firstId = rows[0].id, lastId = rows[rows.length - 1].id, firstDue = rows.reduce((m: any, r: any) => r.due_at < m ? r.due_at : m, rows[0].due_at);
+    const text = `halley checks v1 ${firstId}-${lastId} n=${rows.length} sha256=${hash}`;
+    const tx = await chain.memo(text);
+    await q(`insert into commits (at, kind, first_id, last_id, n, hash, tx, first_due) values ($7,'checks',$1,$2,$3,$4,$5,$6)`, [firstId, lastId, rows.length, hash, tx, firstDue, cut]);
+    cache.delete("commits");
+    console.log("commit", text, tx);
+  } finally { commitBusy = false; }
+}
+setTimeout(() => commitChecks().catch(e => console.error("commit", e?.message)), 90e3);
+setInterval(() => commitChecks().catch(e => console.error("commit", e?.message)), 3600e3);
+async function commitsApi(path: string) {
+  const m = /^\/api\/commits\/(\d+)$/.exec(path);
+  if (m) {
+    const [c] = await q(`select * from commits where id = $1`, [Number(m[1])]);
+    if (!c) throw new HttpError(404, "not_found");
+    const rows = (await q(`select id, model, asset, made_at, spot, level, hours, p, due_at from checks where run in ('fwd','pos') and id between $1 and $2 order by id`, [c.first_id, c.last_id]))
+      .filter((r: any) => c.kind === "late" ? new Date(r.due_at) > new Date(c.at) : new Date(r.made_at).getTime() > new Date(c.at).getTime() - 2 * 3600e3);
+    const lines = rows.map(commitLine).join("\n");
+    return { id: c.id, at: c.at, tx: c.tx, kind: c.kind, note: c.kind === "late" ? "first test batch: it held checks made days earlier, so it does not count as pre-registered" : undefined, memo: `halley checks v1 ${c.first_id}-${c.last_id} n=${c.n} sha256=${c.hash}`, hash: c.hash,
+      recomputed: createHash("sha256").update(lines).digest("hex"), format: "id|model|asset|made_at|spot|level|hours|p|due_at, one line per check, joined by \\n, SHA-256 hex",
+      lines };
+  }
+  return cached("commits", 60e3, async () => {
+    const rows = await q(`select id, at, n, first_id, last_id, hash, tx, first_due from commits where tx is not null and kind = 'checks' order by id desc limit 50`);
+    const [{ n, c }] = await q(`select coalesce(sum(n),0)::int n, count(*)::int c from commits where tx is not null and kind = 'checks'`);
+    return { checks: n, commits: c, treasury: chain.treasury(), list: rows };
+  });
+}
+async function recalFit() {
+  if (!pool) return;
+  const rows = (await q(`select run, model, made_at, dist, hours, p, touched from checks where touched is not null order by made_at`))
+    .map((r: any) => ({ ...r, p: Number(r.p), dist: Number(r.dist), made_at: new Date(r.made_at).toISOString() }));
+  const out: any = {};
+  const backOpen = rows.filter(r => r.run === "back" && r.model === "open"), fwdOpen = rows.filter(r => r.run === "fwd" && r.model === "open");
+  if (backOpen.length > 500 && fwdOpen.length > 100) out.open = { fitOn: "replay of history", testOn: "live test", ...recalScore(backOpen, fwdOpen),
+    use: fitPlatt([...backOpen, ...fwdOpen].map(r => ({ p: r.p, y: r.touched ? 1 : 0 }))) };
+  const fwdEng = rows.filter(r => r.run === "fwd" && r.model === "engine");
+  if (fwdEng.length > 150) {
+    const cut = fwdEng[Math.floor(fwdEng.length * 0.6)].made_at;
+    out.engine = { fitOn: "first 60% of live checks", testOn: "last 40%, never seen", ...recalScore(fwdEng.filter(r => r.made_at < cut), fwdEng.filter(r => r.made_at >= cut)),
+      use: fitPlatt(fwdEng.map(r => ({ p: r.p, y: r.touched ? 1 : 0 }))) };
+  }
+  for (const m of ["engine", "open"] as const) {
+    const s = out[m]; if (!s) { RECAL[m] = null; continue; }
+    s.on = s.brierCal < s.brierRaw && Math.abs(s.use.b) < 10;   // used for prices only when it wins on checks it never saw
+    RECAL[m] = s;
+  }
+  RECAL_AT = new Date().toISOString();
+  cache.delete("quality");
+  console.log("recal", JSON.stringify(Object.fromEntries(Object.entries(out).map(([m, s]: any) => [m, { on: s.on, raw: s.brierRaw.toFixed(4), cal: s.brierCal.toFixed(4), ref: s.brierRef.toFixed(4), a: s.use.a.toFixed(3), b: s.use.b.toFixed(3) }]))));
+}
+let RECAL_AT: string | null = null;
+const recalOn = (m: "engine" | "open") => RECAL[m]?.on ? RECAL[m].use as Platt : null;
+setTimeout(() => recalFit().catch(e => console.error("recal", e?.message)), 20e3);
+setInterval(() => recalFit().catch(e => console.error("recal", e?.message)), 6 * 3600e3);
+
 async function quality() {
   const rows = (await q(`select run, model, asset, made_at, spot, level, dist, hours, p, touched, extreme from checks where touched is not null`))
     .map((r: any) => ({ ...r, p: Number(r.p), dist: Number(r.dist), level: Number(r.level), spot: Number(r.spot), extreme: Number(r.extreme) }));
@@ -2473,8 +2676,11 @@ async function quality() {
   };
   return {
     back: { open: group("back", "open"), progress: { ...BACK, running: backRunning } },
-    fwd: { engine: group("fwd", "engine"), open: group("fwd", "open"), logged: pend?.n ?? 0, since: pend?.first ?? null, nextDue: pend?.next ?? null },
+    fwd: { engine: group("fwd", "engine"), open: group("fwd", "open"), pos: group("pos", "engine"),
+      posLogged: await q(`select count(*)::int n, min(made_at) first, min(due_at) filter (where touched is null) next from checks where run = 'pos'`).then(r => r[0]).catch(() => null), logged: pend?.n ?? 0, since: pend?.first ?? null, nextDue: pend?.next ?? null },
     method: { levels: QA.levels, every: `${QA.fwdEveryH}h`, back: QA.back, fwdEngine: QA.fwdEngine, fwdOpen: QA.fwdOpen },
+    commits: await q(`select count(*)::int c, coalesce(sum(n),0)::int n, max(id) last, (array_agg(tx order by id desc))[1] tx from commits where tx is not null and kind = 'checks'`).then(r => r[0]).catch(() => null),
+    recal: { at: RECAL_AT, engine: RECAL.engine && { ...RECAL.engine, k: undefined }, open: RECAL.open && { ...RECAL.open, k: undefined } },
   };
 }
 
@@ -2631,6 +2837,15 @@ async function profile(owner: string) {
   };
 }
 /** How Halley earns, from its own records, for anyone to see. Devnet: the money is test mUSDC. */
+/* Our own wallets, left out of every "outside" number (the way Tripwire reports its stats): the end-to-end test wallets
+   listed in internal-wallets.json, the treasury, INTERNAL_WALLETS from the environment, and wallets that signed in from a script. */
+const INTERNAL_FILE: string[] = (() => { try { return JSON.parse(readFileSync(join(import.meta.dirname, "internal-wallets.json"), "utf8")).wallets ?? []; } catch { return []; } })();
+async function internalWallets(): Promise<string[]> {
+  const s = new Set<string>([...INTERNAL_FILE, ...String(process.env.INTERNAL_WALLETS ?? "").split(/[\s,]+/).filter(Boolean)]);
+  const t = chain.treasury(); if (t) s.add(t);
+  for (const r of await q(`select address from accounts where client = 'script'`).catch(() => [])) s.add(r.address);
+  return [...s];
+}
 async function revenue() {
   const [[t], [m], [p], [act]] = await Promise.all([
     q(`select count(*)::int trades, count(distinct wallet)::int traders, coalesce(sum(${LEG}),0)::float vol,
@@ -2639,6 +2854,15 @@ async function revenue() {
     q(`select count(*)::int n, count(distinct wallet)::int payers, coalesce(sum(amount),0)::float got from payments where kind = 'pro'`),
     q(`select count(*)::int n from accounts where plan_until > now()`),
   ]);
+  const ours = await internalWallets();
+  const [[o], [oc], [op]] = await Promise.all([
+    q(`select count(*)::int trades, count(distinct wallet)::int wallets, coalesce(sum(${LEG}),0)::float vol from trades where action <> 'claim' and not (wallet = any($1))`, [ours]),
+    q(`select count(*)::int n, coalesce(sum(amount),0)::float paid from trades where action = 'claim' and not (wallet = any($1))`, [ours]),
+    q(`select count(*)::int n from payments where kind = 'pro' and not (wallet = any($1))`, [ours]),
+  ]);
+  // every outside wallet is listed, so anyone can check it on Solscan
+  const oList = await q(`select t.wallet, count(*)::int trades, min(t.at) first, max(a.client) client from trades t left join accounts a on a.address = t.wallet
+    where t.action <> 'claim' and not (t.wallet = any($1)) group by t.wallet order by min(t.at)`, [ours]);
   const creator = SWAP_FEE * CREATOR_SHARE;
   return {
     network: "devnet", currency: "mUSDC", treasury: chain.treasury(),
@@ -2647,6 +2871,7 @@ async function revenue() {
     markets: { opened: m.n, policies: m.policies, seeded: m.seeded },
     earned: { creator: t.vol * creator, creator7d: t.vol7 * creator, pro: p.got, total: t.vol * creator + p.got },
     pro: { active: act.n, payments: p.n, payers: p.payers },
+    outside: { wallets: o.wallets, trades: o.trades, volume: o.vol, claims: oc.n, claimed: oc.paid, proPayments: op.n, ourWallets: ours.length, list: oList },
     at: new Date().toISOString(),
   };
 }

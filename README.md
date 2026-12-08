@@ -99,6 +99,26 @@ What this shows, plainly:
 What we take from it: the fix belongs in the engine (wider tails, some view on trend), and any change will be judged
 on the live test, not on this replay. Treat a small chance on a far level as a floor, not a promise.
 
+**Live test, so far (8 Dec 2026), the week BTC broke below $42K.** Here the models did worse than the reference:
+the engine said 26% on average and 33% of levels were touched (Brier skill −21%, 728 checks); the open model −13%
+(1,248 checks). Small chances were badly understated in the crash. We show this on the site as it is.
+
+**What we do about it, in the open:**
+
+- **Recalibration learned from the record** (Platt scaling, the method Capped uses). A two-number correction of the
+  odds is fit on earlier checks and scored only on later checks it never saw: the open model is fit on the replay and
+  scored on the live test, the engine on the first 60% of its live checks by time and scored on the last 40%. The
+  correction is used for prices (cover and leverage limits) only when it beats the raw odds there. Today it is on for
+  the open model (Brier 0.2073 → 0.2045 on 1,248 unseen checks; the 95% range of the change, resampling whole rounds,
+  still includes zero) and off for the engine (it made the unseen checks worse). Refit every 6 hours; every check
+  keeps logging the raw odds.
+- **Pre-registered on Solana.** Within minutes of each round, the new live checks are written one per line, hashed
+  with SHA-256, and the hash goes on Solana in a memo transaction from the treasury, before any of them can be scored.
+  `/api/commits/<id>` returns the exact lines: hash them and compare with the memo on Solscan.
+- **Real positions, not only our grid.** Every 6 hours Halley reads the open Jupiter Perps positions of the week's top
+  traders, and the engine prices the chance each one's liquidation price is touched within 24 hours. These go on
+  Solana with the other checks and are scored a day later the same way. On the site: Track record → Real positions.
+
 ![Track record](docs/screens/record.jpg)
 
 ## How CoinGecko API is used
@@ -154,6 +174,15 @@ credited "Data by CoinGecko" where shown.
   Deposits close once the level is touched or 30 minutes before the close. Fees for new wallets are sponsored.
 - **Premium load.** Every policy opens at the engine's fair price plus a load (1.5 points, at most a quarter of the
   fair price), so underwriters are paid for the risk they carry. The fair price is still stored and shown.
+- **Keeper.** A pool's price does not follow the spot by itself. Every 5 minutes each live policy is priced again
+  (engine odds now plus the load); where the pool is more than 2 points or a fifth away, the treasury trades it back,
+  sized on the same curve the program uses so one trade lands on the target. Caps: 25 mUSDC a market, 100 a run, a
+  400 mUSDC floor, never in the last 15 minutes or after a touch. Every keeper trade is listed at `/api/keeper` and
+  none counts as volume.
+- **Exit clock.** pm-AMM liquidity shrinks as the square root of the time left, so the same YES sells for less as the
+  close nears even at the same price. Each market shows what 10 YES sell for now, in 1, 6 and 24 hours, and in the last
+  10 minutes.
+- **Forecasts on chain before the outcome.** Memo transactions with the hash of each batch of live checks (above).
 - **Pacifica** (perps on Solana, testnet): open a position from the trade check, cut it to the safe size, add
   margin or close it, without leaving Halley. See "Act on Pacifica" below.
 - **Blinks** (Solana Actions): every policy and market is a Blink, so cover can be bought or sold from X, Telegram
@@ -169,6 +198,11 @@ Two sources, both on Solana, both live on devnet and shown on the site with numb
 2. **Pro plan, 9 mUSDC for 30 days.** Free watches 5 wallets and checks every 5 minutes; Pro watches 25 and checks
    every minute. The user pays from their own wallet with one signature, straight to the treasury; the server extends
    the plan only after the transfer confirms.
+
+**Outside our tests.** Every stat marked "outside" leaves out the wallets we run ourselves: the end-to-end test
+wallets and the browser wallets we test with (listed in [`internal-wallets.json`](internal-wallets.json)), the
+treasury, and any wallet that signs in from a script. `/api/revenue` lists every outside wallet so each can be checked
+on Solscan. On 8 Dec 2026: 5 outside wallets, 8 trades.
 
 halley.live is the shell: what Halley is, how it earns, the Telegram app and the public track record. The product
 is the app at [halley.live/app](https://halley.live/app): Overview, My cover, Wallets and signals, Plan, Positions,
@@ -334,7 +368,9 @@ Blinks, positions from Jupiter Perps, Pacifica and Hyperliquid, opening and mana
 limit entries, size by risk, take-profit and stop, insured trades), the funding carry with its guard, the guard key
 and actions from Telegram alerts, the court on real trades, the trade check, insurance from a live position, selling
 cover, close on touch and the pre-close freeze, the daily cover ladder, cover capped at the position's margin, one-tap
-insure from Telegram alerts, underwriter pools with a premium load, the account with alerts, the Telegram bot and mini app, the court, the two public tests of accuracy, and the
+insure from Telegram alerts, underwriter pools with a premium load, recalibration scored on unseen checks, forecasts
+pre-registered in Solana memos, the forward test on real Jupiter positions, the keeper, the exit clock, stats without
+our own wallets, the account with alerts, the Telegram bot and mini app, the court, the two public tests of accuracy, and the
 Ukrainian version of the site, the account and the mini app. Not
 built during the hackathon: the closed risk engine.
 
@@ -353,7 +389,8 @@ Open http://localhost:8080. Variables are listed in [`.env.example`](.env.exampl
 ## Honesty
 
 Devnet and test mUSDC only. Halley is the oracle that settles its own markets, on CoinGecko prices, and lists every
-settlement. Pools are small. The track record shows where the odds are wrong, not only where they are right.
+settlement. Pools are small. Our own test wallets are listed and left out of every "outside" number; the keeper's
+trades are Halley's own and never count as volume. The track record shows where the odds are wrong, not only where they are right.
 
 Submitted to the CoinGecko API × Superteam "Long Tail" hackathon and the Solana "Perps and Prediction Markets"
 hackathon.

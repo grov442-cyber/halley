@@ -184,6 +184,54 @@ async function buildPayment(user, amount, opts = {}) {
     message: tx.serializeMessage().toString("base64"), summary: { action: "pay", amount, sponsored: sponsor } };
 }
 
+/* ---------- keeper: a pool's price does not follow the spot by itself. When the price of a live policy drifts from
+   the engine's price now, the treasury trades it back toward it, within small caps (the method Tripwire uses). The
+   size is solved on the same curve the program uses, so one trade lands near the target. */
+function priceAfter(s, dir, usdc) {
+  const d = usdc * (1 - FEE_BPS / 10_000), L = s.lEff;
+  if (dir === "usdcToYes") { const y = s.y + d, x = xFromY(y, L); return capitalPhi((y - x) / L); }
+  const x = s.x + d, y = yFromX(x, L); return capitalPhi((y - x) / L);
+}
+async function keeperNudge(pda, target, maxUsdc) {
+  const market = pk(pda), m = await ro().program.account.market.fetch(market);
+  const s = marketState(m);
+  if (s.resolved || s.expired) return { note: "closed" };
+  const dir = target > s.price ? "usdcToYes" : "usdcToNo";
+  const want = (p) => dir === "usdcToYes" ? p < target : p > target;
+  let lo = 0, hi = maxUsdc * 1e6;
+  if (want(priceAfter(s, dir, hi))) lo = hi;                     // even the cap does not reach the target: trade the cap
+  else for (let i = 0; i < 60; i++) { const mid = (lo + hi) / 2; if (want(priceAfter(s, dir, mid))) lo = mid; else hi = mid; }
+  const raw = Math.floor(lo);
+  if (raw < 100_000) return { note: "small", from: s.price };
+  const qt = quoteSwap(m, dir, raw);
+  const sig = await signer().send.swap(market, dir, raw, Math.floor(qt.out * 0.99));
+  return { note: "traded", dir, usdc: raw / 1e6, from: s.price, to: priceAfter(s, dir, raw), tx: typeof sig === "string" ? sig : null };
+}
+/* exit clock (the idea Exitra builds on): pm-AMM liquidity shrinks as √(time left), so the same YES sells for less as the
+   close nears even if the price does not move. Value of selling n YES now and later, at today's price. */
+async function exitClock(pda, n = 10) {
+  const m = await ro().program.account.market.fetch(pk(pda));
+  const end = m.endTs.toNumber(), now = Math.floor(Date.now() / 1000);
+  if (m.resolved || end <= now + 60) return null;
+  const at = [0, 3600, 6 * 3600, 24 * 3600].map(d => now + d).filter(t => t < end - 600).concat([end - 600]).filter(t => t >= now);
+  return at.map(t => {
+    const s = marketState(m, t), raw = Math.round(n * 1e6);
+    const gross = Math.max(Math.floor(curveOut(s, "yesToUsdc", raw)), 0), net = gross - Math.floor((gross * FEE_BPS) / 10_000);
+    return { at: new Date(t * 1000).toISOString(), inMin: Math.round((t - now) / 60), usdc: net / 1e6, perToken: net / raw, price: s.price };
+  });
+}
+async function treasuryUsdc() { const kp = keypair(); return kp ? (await tokenBalance(kp.publicKey, USDC_MINT)) : null; }
+
+/* ---------- pre-registration: one memo transaction from the treasury carries the hash of a batch of forecasts, so the
+   forecasts are on Solana before anyone knows how they end. */
+const MEMO_PROGRAM = new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
+async function memo(text) {
+  const kp = keypair(); if (!kp) throw new Error("no key");
+  const { TransactionInstruction, sendAndConfirmTransaction } = require("@solana/web3.js");
+  const ix = new TransactionInstruction({ programId: MEMO_PROGRAM, keys: [{ pubkey: kp.publicKey, isSigner: true, isWritable: false }], data: Buffer.from(text, "utf8") });
+  return sendAndConfirmTransaction(connection, new Transaction().add(ix), [kp], { commitment: "confirmed" });
+}
+
 /* ---------- close on touch: the level of a policy was touched, so YES is certain at the close. Halley is the only
    liquidity provider; it withdraws its shares and the program then rejects buys (no liquidity), so nobody can buy a
    known winner at the old price. Holders keep their tokens and claim after the close as usual. */
@@ -293,5 +341,5 @@ async function wallet(user, pdas = []) {
   return { address: user, sol: lamports / LAMPORTS_PER_SOL, usdc, positions };
 }
 
-module.exports = { closeMarket, reclaimMarket, grantUsdc, buildPacificaFund, PAC_USDC: PAC_USDC.toBase58(), PROGRAM_ID: PROGRAM_ID.toBase58(), USDC_MINT: USDC_MINT.toBase58(), builderStatus, topUpBuilder, faucet, treasury, buildPayment,
+module.exports = { exitClock, keeperNudge, treasuryUsdc, memo, closeMarket, reclaimMarket, grantUsdc, buildPacificaFund, PAC_USDC: PAC_USDC.toBase58(), PROGRAM_ID: PROGRAM_ID.toBase58(), USDC_MINT: USDC_MINT.toBase58(), builderStatus, topUpBuilder, faucet, treasury, buildPayment,
   createMarket, readMarkets, resolveMarket, buildTrade, submit, messageOf, wallet };

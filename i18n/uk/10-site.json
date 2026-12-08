@@ -108,7 +108,6 @@
  "Last 7 days": "За 7 днів",
  "Policies and markets opened": "Відкрито полісів і ринків",
  "Treasury on Solscan": "Казна на Solscan",
- "Next: a builder fee on trades opened through Halley on Pacifica, once the builder code is registered. Solana devnet: every amount here is test mUSDC. The numbers come from Halley's records of trades and payments, and every one of them is a Solana transaction.": "Далі: builder-комісія з угод, відкритих через Halley на Pacifica, щойно зареєструємо builder code. Це Solana devnet, тож усі суми тут у тестових mUSDC. Цифри взято з обліку угод і платежів Halley, і за кожною стоїть транзакція в Solana.",
  "Paste a Solana wallet (Jupiter Perps, Pacifica testnet) or a 0x address (Hyperliquid). Each open position gets the chance of liquidation in 4 hours, a day and a week, a plan, and cover you can buy.": "Встав гаманець Solana (Jupiter Perps, тестнет Pacifica) або адресу 0x (Hyperliquid). Для кожної відкритої позиції побачиш ризик ліквідації на 4 години, добу й тиждень, план дій і страховку, яку можна купити.",
  "Solana wallet or 0x address (Hyperliquid)": "Гаманець Solana або адреса 0x (Hyperliquid)",
  "My positions": "Мої позиції",
@@ -240,5 +239,6 @@
  "long": "лонг",
  "short": "шорт",
  "YES": "ТАК",
- "NO": "НІ"
+ "NO": "НІ",
+ "Next: a builder fee on trades opened through Halley on Pacifica, once the builder code is registered. Solana devnet: every amount here is test mUSDC. \"Outside our tests\" leaves out every wallet we run ourselves: our end-to-end test wallets (published in internal-wallets.json), the treasury, and any wallet that signs in from a script. The numbers come from Halley's records of trades and payments, and every one of them is a Solana transaction.": "Далі: builder-комісія з угод, відкритих через Halley на Pacifica, щойно зареєструємо builder code. Це Solana devnet, тож усі суми тут у тестових mUSDC. «Поза нашими тестами» не враховує жодного нашого гаманця: тестові гаманці наших e2e-скриптів (список у internal-wallets.json), казну і будь-який гаманець, що входить зі скрипта. Цифри взято з обліку угод і платежів Halley, і за кожною стоїть транзакція в Solana."
 }

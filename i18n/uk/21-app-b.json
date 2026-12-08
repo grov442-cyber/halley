@@ -323,5 +323,6 @@
  "off: alerts only": "вимк., лише сигнали",
  "Trading on Pacifica": "Торгівля на Pacifica",
  "Positions · open orders": "Позиції · відкриті ордери",
- "Carries earning funding": "Фандинг-стратегії"
+ "Carries earning funding": "Фандинг-стратегії",
+ "How it is scored. Levels at {0} up and down for 24 hours and {1} for 7 days. A level counts as touched if any hourly high or low from CoinGecko reaches it, the same rule policies settle on. \"Better than no model\" compares the Brier score with a reference that, in hindsight, always says the share of levels that got touched at that distance and term, up or down alike. Beating it is a high bar; above zero means the odds carry real information about each case. The bars around each dot are the 90% range the result could land in by chance; a verdict is given only with 15 or more checks.": "Як рахуємо. Рівні на {0} вгору й униз на 24 години та на {1} на 7 днів. Рівень вважається досягнутим, якщо його торкнувся годинний максимум чи мінімум CoinGecko: за цим самим правилом розраховуються поліси. «Краще за базовий рівень» порівнює оцінку Brier з еталоном, який заднім числом знає частку досягнутих рівнів для кожної відстані й строку. Обійти його непросто: результат вище нуля означає, що прогноз справді враховує кожен конкретний випадок. Відрізки біля точок показують 90% діапазон випадкових відхилень. Висновок робимо лише від 15 перевірок."
 }
