@@ -1015,12 +1015,18 @@ const FAN = (() => {
   const cv = $('#hcFan'); if (!cv) return null;
   const ctx = cv.getContext('2d');
   let W = 0, H = 0, dpr = 1, cfg = { mark: 66.85, liq: 76.94, side: 'short', p: .176 }, vol = .1;
-  let paths = [], hit = 0, total = 0, last = 0, col = {}, frame = 0;
+  let paths = [], hit = 0, total = 0, last = 0, col = {}, frame = 0, spanS = 0;
   const STEPS = 120, GROW = 1500, LIFE = 6500, EVERY = 95;
   const gauss = () => { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
   // the spread is tuned by feedback: after each path it widens if too few paths reached the level, narrows if too many,
   // so the share of red lines settles on the engine's number. Illustration only: the number itself comes from the engine.
-  function calibrate() { vol = Math.abs(Math.log(cfg.liq / cfg.mark)) / 1.4; }
+  function calibrate() {
+    // start where a driftless walk touches the level with the engine's odds, P = 2(1 - Φ(b/vol)), so the feedback
+    // below only fine-tunes it and the view does not drift wider over the first minute
+    const b = Math.abs(Math.log(cfg.liq / cfg.mark)), q = Math.min(.98, Math.max(.02, 1 - (cfg.p ?? .2) / 2));
+    const t = Math.sqrt(-2 * Math.log(1 - q)), z = t - (2.515517 + .802853 * t + .010328 * t * t) / (1 + 1.432788 * t + .189269 * t * t + .001308 * t * t * t);
+    vol = b / Math.max(.05, z);
+  }
   function make() {
     const up = cfg.side === 'short', b = Math.abs(Math.log(cfg.liq / cfg.mark)), sd = vol / Math.sqrt(STEPS);
     const xs = [0]; let x = 0, touched = false;     // x is the move toward the level, so the barrier is always at +b
@@ -1039,7 +1045,12 @@ const FAN = (() => {
     if (!W) size();
     if (frame++ % 90 === 0) colours();
     ctx.clearRect(0, 0, W, H);
-    const up = cfg.side === 'short', b = (up ? 1 : -1) * Math.abs(Math.log(cfg.liq / cfg.mark)), span = Math.abs(b) * 1.55;
+    const up = cfg.side === 'short', b = (up ? 1 : -1) * Math.abs(Math.log(cfg.liq / cfg.mark));
+    // the view fits the spread of the paths, not only the distance to the level: with high leverage the level is close
+    // and the paths are wide, so a view sized on the distance alone would cut most lines off at the edges
+    const want = Math.max(Math.abs(b) * 1.55, vol * 2.3);
+    spanS = spanS ? spanS + (want - spanS) * .04 : want;
+    const span = spanS;
     const L = 8, R = W - 8, T = 22, B = H - 20;
     const Y = v => B - (v + span) / (2 * span) * (B - T);
     const X = i => L + (R - L) * i / STEPS;
@@ -1072,7 +1083,7 @@ const FAN = (() => {
   addEventListener('resize', () => { W = 0; });
   colours(); calibrate();
   if (reduce) still(); else requestAnimationFrame(loop);
-  return { set(c) { cfg = c; calibrate(); hit = 0; total = 0; paths = []; if (reduce) still(); } };
+  return { set(c) { cfg = c; calibrate(); spanS = 0; hit = 0; total = 0; paths = []; if (reduce) still(); } };
 })();
 /* ================= hero: a real position from this week's top Jupiter traders, priced live ================= */
 $('#heroForm').addEventListener('submit', ev => { ev.preventDefault(); const v = $('#heroAddr').value.trim(); if (!v) return $('#heroAddr').focus(); goView('positions', '?w=' + encodeURIComponent(v)); });
