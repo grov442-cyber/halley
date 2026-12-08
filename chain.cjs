@@ -235,6 +235,22 @@ async function memo(text) {
 /* ---------- close on touch: the level of a policy was touched, so YES is certain at the close. Halley is the only
    liquidity provider; it withdraws its shares and the program then rejects buys (no liquidity), so nobody can buy a
    known winner at the old price. Holders keep their tokens and claim after the close as usual. */
+/* thin: withdraw a share of Halley's own liquidity from a live market. The market stays open with a shallower pool;
+   other underwriters' positions are not touched. Used when the maker's mUSDC stock runs low and the faucet is down. */
+async function thinMarket(pda, frac = 0.5) {
+  const c = signer(), kp = keypair(), market = pk(pda);
+  const m = await c.fetchMarket(market);
+  if (!m || m.resolved) return { note: "closed", got: 0 };
+  const lp = await ro().program.account.lpPosition.fetchNullable(deriveLpPosition(PROGRAM_ID, market, kp.publicKey)).catch(() => null);
+  if (!lp || lp.shares.isZero()) return { note: "no liquidity", got: 0 };
+  const take = lp.shares.muln(Math.round(frac * 1000)).divn(1000);
+  if (take.isZero()) return { note: "too small", got: 0 };
+  const before = await tokenBalance(kp.publicKey, USDC_MINT);
+  const sig = await c.send.withdrawLiquidity(market, take);
+  const after = await tokenBalance(kp.publicKey, USDC_MINT);
+  return { note: "thinned", tx: typeof sig === "string" ? sig : null, got: after - before };
+}
+
 async function closeMarket(pda) {
   const c = signer(), kp = keypair(), market = pk(pda);
   const m = await c.fetchMarket(market);
@@ -341,5 +357,5 @@ async function wallet(user, pdas = []) {
   return { address: user, sol: lamports / LAMPORTS_PER_SOL, usdc, positions };
 }
 
-module.exports = { exitClock, keeperNudge, treasuryUsdc, memo, closeMarket, reclaimMarket, grantUsdc, buildPacificaFund, PAC_USDC: PAC_USDC.toBase58(), PROGRAM_ID: PROGRAM_ID.toBase58(), USDC_MINT: USDC_MINT.toBase58(), builderStatus, topUpBuilder, faucet, treasury, buildPayment,
+module.exports = { thinMarket, exitClock, keeperNudge, treasuryUsdc, memo, closeMarket, reclaimMarket, grantUsdc, buildPacificaFund, PAC_USDC: PAC_USDC.toBase58(), PROGRAM_ID: PROGRAM_ID.toBase58(), USDC_MINT: USDC_MINT.toBase58(), builderStatus, topUpBuilder, faucet, treasury, buildPayment,
   createMarket, readMarkets, resolveMarket, buildTrade, submit, messageOf, wallet };

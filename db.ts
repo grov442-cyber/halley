@@ -47,6 +47,7 @@ export async function migrate() {
   await q(`alter table markets add column if not exists reclaimed double precision`);
   await q(`alter table markets add column if not exists reclaim_tries int not null default 0`);
   await q(`alter table markets add column if not exists touched_at timestamptz`);
+  await q(`alter table markets add column if not exists thinned_at timestamptz`);
   await q(`alter table markets add column if not exists touch_price double precision`);
   await q(`alter table markets add column if not exists close_note text`);
   await q(`alter table markets add column if not exists ladder text`);   // cover ladder: the UTC date the shared rung closes (ladder.ts)

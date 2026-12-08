@@ -3043,6 +3043,32 @@ async function reclaimDue() {
   } finally { reclaiming = false; }
 }
 setInterval(() => reclaimDue().catch(e => console.error("reclaim", e?.message)), 60e3);   // keep the maker wallet funded
+
+/* refill from the ladder: when the maker's mUSDC can't seed new policies (the public devnet faucet is down), Halley takes
+   half of its own liquidity out of live ladder rungs, far ones first, once per rung, until it holds enough again.
+   The rungs stay open with shallower pools; the rest comes back when they settle. */
+let refilling = false;
+async function makerRefill() {
+  if (refilling || !pool) return; refilling = true;
+  try {
+    const want = MARKET_LIQUIDITY * 8;
+    let usdc = (await chain.builderStatus()).usdc;
+    if (usdc >= MARKET_LIQUIDITY * 2) return;
+    const rows = await q(`select pda, spot, strike from markets where ladder is not null and settled_at is null and touched_at is null
+      and thinned_at is null and end_at > now() + interval '1 hour'`);
+    rows.sort((a: any, b: any) => Math.abs(b.strike / b.spot - 1) - Math.abs(a.strike / a.spot - 1));
+    for (const m of rows) {
+      if (usdc >= want) break;
+      try {
+        const r = await chain.thinMarket(m.pda, 0.5);
+        await q(`update markets set thinned_at = now() where pda = $1`, [m.pda]);
+        usdc += r.got; console.log("thinned", m.pda.slice(0, 6), r.got.toFixed(2), r.note);
+      } catch (e) { console.error("thin", m.pda.slice(0, 6), String((e as Error)?.message).split("\n")[0].slice(0, 120)); }
+    }
+  } finally { refilling = false; }
+}
+setTimeout(() => makerRefill().catch(e => console.error("refill", e?.message)), 30e3);
+setInterval(() => makerRefill().catch(e => console.error("refill", e?.message)), 10 * 60e3);
 setInterval(() => carryTick().catch(e => console.error("carry", e?.message)), 60e3);    // carries: liquidation chance, funding, fees
 setInterval(() => guardTick().catch(e => console.error("guard", e?.message)), 120e3);
 setInterval(() => hlGuardTick().catch(e => console.error("hl guard", e?.message)), 120e3);   // positions with a guard key
