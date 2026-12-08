@@ -471,21 +471,21 @@ pub struct CreateTouchMarket<'info> {
     #[account(mut, address = config.keeper @ HalleyError::Unauthorized)]
     pub keeper: Signer<'info>,
     #[account(mut, seeds = [CONFIG_SEED], bump = config.bump)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(seeds = [FEED_SEED, feed.feed_id.as_ref()], bump = feed.bump)]
-    pub feed: Account<'info, Feed>,
+    pub feed: Box<Account<'info, Feed>>,
     /// CHECK: owner and layout checked in `read_price`.
     pub price_update: UncheckedAccount<'info>,
     /// The pm-AMM market authority; system-owned PDA that pays the market's rent.
     #[account(mut, seeds = [AUTHORITY_SEED], bump = config.authority_bump)]
     pub authority: SystemAccount<'info>,
     #[account(init, payer = keeper, space = 8 + Touch::INIT_SPACE, seeds = [TOUCH_SEED, pm_market.key().as_ref()], bump)]
-    pub touch: Account<'info, Touch>,
+    pub touch: Box<Account<'info, Touch>>,
     /// CHECK: address checked against the pm-AMM PDA for `market_id`; created by the pm-AMM.
     #[account(mut)]
     pub pm_market: UncheckedAccount<'info>,
     #[account(address = config.collateral_mint)]
-    pub collateral_mint: Account<'info, Mint>,
+    pub collateral_mint: Box<Account<'info, Mint>>,
     /// CHECK: created and checked by the pm-AMM.
     #[account(mut)]
     pub yes_mint: UncheckedAccount<'info>,
@@ -516,11 +516,11 @@ pub struct CreateTouchMarket<'info> {
 pub struct RecordTouch<'info> {
     pub caller: Signer<'info>,
     #[account(mut, seeds = [CONFIG_SEED], bump = config.bump)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(seeds = [FEED_SEED, touch.feed_id.as_ref()], bump = feed.bump)]
-    pub feed: Account<'info, Feed>,
+    pub feed: Box<Account<'info, Feed>>,
     #[account(mut, seeds = [TOUCH_SEED, touch.pm_market.as_ref()], bump = touch.bump)]
-    pub touch: Account<'info, Touch>,
+    pub touch: Box<Account<'info, Touch>>,
     /// CHECK: owner and layout checked in `read_price`.
     pub price_update: UncheckedAccount<'info>,
 }
@@ -528,9 +528,9 @@ pub struct RecordTouch<'info> {
 #[derive(Accounts)]
 pub struct Resolve<'info> {
     #[account(seeds = [CONFIG_SEED], bump = config.bump)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(mut, seeds = [TOUCH_SEED, pm_market.key().as_ref()], bump = touch.bump)]
-    pub touch: Account<'info, Touch>,
+    pub touch: Box<Account<'info, Touch>>,
     #[account(seeds = [AUTHORITY_SEED], bump = config.authority_bump)]
     pub authority: SystemAccount<'info>,
     /// CHECK: bound to `touch` by its seeds.
@@ -546,23 +546,23 @@ pub struct PayAtTouch<'info> {
     #[account(mut)]
     pub user: Signer<'info>,
     #[account(mut, seeds = [CONFIG_SEED], bump = config.bump)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(mut, seeds = [TOUCH_SEED, touch.pm_market.as_ref()], bump = touch.bump)]
-    pub touch: Account<'info, Touch>,
+    pub touch: Box<Account<'info, Touch>>,
     #[account(seeds = [AUTHORITY_SEED], bump = config.authority_bump)]
     pub authority: SystemAccount<'info>,
     #[account(address = config.collateral_mint)]
-    pub collateral_mint: Account<'info, Mint>,
+    pub collateral_mint: Box<Account<'info, Mint>>,
     #[account(address = touch.yes_mint)]
-    pub yes_mint: Account<'info, Mint>,
+    pub yes_mint: Box<Account<'info, Mint>>,
     #[account(mut, token::mint = yes_mint, token::authority = user)]
-    pub user_yes: Account<'info, TokenAccount>,
+    pub user_yes: Box<Account<'info, TokenAccount>>,
     #[account(init_if_needed, payer = user, associated_token::mint = yes_mint, associated_token::authority = authority)]
-    pub authority_yes: Account<'info, TokenAccount>,
+    pub authority_yes: Box<Account<'info, TokenAccount>>,
     #[account(mut, token::mint = collateral_mint)]
-    pub user_collateral: Account<'info, TokenAccount>,
+    pub user_collateral: Box<Account<'info, TokenAccount>>,
     #[account(mut, associated_token::mint = collateral_mint, associated_token::authority = authority)]
-    pub reserve: Account<'info, TokenAccount>,
+    pub reserve: Box<Account<'info, TokenAccount>>,
     pub token_program: Program<'info, Token>,
     pub associated_token_program: Program<'info, AssociatedToken>,
     pub system_program: Program<'info, System>,
@@ -573,28 +573,28 @@ pub struct VaultClaim<'info> {
     #[account(mut)]
     pub caller: Signer<'info>,
     #[account(seeds = [CONFIG_SEED], bump = config.bump)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(seeds = [TOUCH_SEED, pm_market.key().as_ref()], bump = touch.bump)]
-    pub touch: Account<'info, Touch>,
+    pub touch: Box<Account<'info, Touch>>,
     #[account(mut, seeds = [AUTHORITY_SEED], bump = config.authority_bump)]
     pub authority: SystemAccount<'info>,
     /// CHECK: bound to `touch` by its seeds.
     pub pm_market: UncheckedAccount<'info>,
     #[account(address = config.collateral_mint)]
-    pub collateral_mint: Account<'info, Mint>,
+    pub collateral_mint: Box<Account<'info, Mint>>,
     #[account(mut, address = touch.yes_mint)]
-    pub yes_mint: Account<'info, Mint>,
+    pub yes_mint: Box<Account<'info, Mint>>,
     #[account(mut, address = touch.no_mint)]
-    pub no_mint: Account<'info, Mint>,
+    pub no_mint: Box<Account<'info, Mint>>,
     /// CHECK: checked by the pm-AMM against the market.
     #[account(mut)]
     pub pm_vault: UncheckedAccount<'info>,
     #[account(mut, associated_token::mint = yes_mint, associated_token::authority = authority)]
-    pub authority_yes: Account<'info, TokenAccount>,
+    pub authority_yes: Box<Account<'info, TokenAccount>>,
     #[account(init_if_needed, payer = caller, associated_token::mint = no_mint, associated_token::authority = authority)]
-    pub authority_no: Account<'info, TokenAccount>,
+    pub authority_no: Box<Account<'info, TokenAccount>>,
     #[account(mut, associated_token::mint = collateral_mint, associated_token::authority = authority)]
-    pub reserve: Account<'info, TokenAccount>,
+    pub reserve: Box<Account<'info, TokenAccount>>,
     /// CHECK: fixed address.
     #[account(address = PM_AMM_ID)]
     pub pm_program: UncheckedAccount<'info>,
@@ -607,15 +607,15 @@ pub struct VaultClaim<'info> {
 pub struct WithdrawReserve<'info> {
     pub admin: Signer<'info>,
     #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = admin @ HalleyError::Unauthorized)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(seeds = [AUTHORITY_SEED], bump = config.authority_bump)]
     pub authority: SystemAccount<'info>,
     #[account(address = config.collateral_mint)]
-    pub collateral_mint: Account<'info, Mint>,
+    pub collateral_mint: Box<Account<'info, Mint>>,
     #[account(mut, associated_token::mint = collateral_mint, associated_token::authority = authority)]
-    pub reserve: Account<'info, TokenAccount>,
+    pub reserve: Box<Account<'info, TokenAccount>>,
     #[account(mut, token::mint = collateral_mint)]
-    pub to: Account<'info, TokenAccount>,
+    pub to: Box<Account<'info, TokenAccount>>,
     pub token_program: Program<'info, Token>,
 }
 
@@ -625,9 +625,9 @@ pub struct SealOdds<'info> {
     #[account(mut, address = config.keeper @ HalleyError::Unauthorized)]
     pub keeper: Signer<'info>,
     #[account(mut, seeds = [CONFIG_SEED], bump = config.bump)]
-    pub config: Account<'info, Config>,
+    pub config: Box<Account<'info, Config>>,
     #[account(init, payer = keeper, space = 8 + Seal::INIT_SPACE, seeds = [SEAL_SEED, index.to_le_bytes().as_ref()], bump)]
-    pub seal: Account<'info, Seal>,
+    pub seal: Box<Account<'info, Seal>>,
     pub system_program: Program<'info, System>,
 }
 
