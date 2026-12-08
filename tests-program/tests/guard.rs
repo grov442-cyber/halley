@@ -122,7 +122,9 @@ impl Env {
     fn send(&mut self, ixs: &[Instruction], extra: &[&Keypair]) -> Result<(), String> {
         let mut signers: Vec<&Keypair> = vec![&self.admin];
         signers.extend_from_slice(extra);
-        let tx = Transaction::new_signed_with_payer(ixs, Some(&self.admin.pubkey()), &signers, self.svm.latest_blockhash());
+        let mut all = vec![solana_sdk::compute_budget::ComputeBudgetInstruction::set_compute_unit_limit(1_400_000)];
+        all.extend_from_slice(ixs);
+        let tx = Transaction::new_signed_with_payer(&all, Some(&self.admin.pubkey()), &signers, self.svm.latest_blockhash());
         let r = self.svm.send_transaction(tx).map(|_| ()).map_err(|e| format!("{:?} {:?}", e.err, e.meta.logs));
         self.svm.expire_blockhash();
         r
