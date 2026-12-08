@@ -368,10 +368,11 @@ node tests/e2e.mjs https://halley.live      # the whole path above, about 14 min
 node tests/lp-e2e.mjs https://halley.live   # underwriter pool: deposit, read the share, withdraw all
 ```
 
-**8 Dec 2026 run:** 39 of 45 steps passed. Two failures came from the Pacifica testnet (rate limit 429 on revoking the
-guard key, so its fill history came back empty); four came from the test itself, which still bought more cover than the
-new margin cap allows. The cap refused it as designed (`over_cover`). The test now checks that refusal first and buys
-within the cap.
+**8 Dec 2026 run:** 42 of 45 steps passed in about 12 minutes, including the new margin cap (`over_cover` above the
+most allowed, then a buy within it), a 10-minute SOL policy settled on CoinGecko 34 s after the close and claimed on
+chain. Two failures came from the Pacifica testnet (rate limit 429 on revoking the guard key, so its fill history came
+back empty); one was a long-tail policy refused because the maker wallet's test mUSDC was low (`maker_needs_usdc`): the
+public pm-AMM devnet faucet is down, so its stock refills from settled markets.
 
 ## What was built during the hackathon (from 1 Dec 2026)
 
