@@ -20,7 +20,7 @@ use anchor_spl::token::{self, Mint, Token, TokenAccount, TransferChecked};
 pub mod logic;
 use logic::*;
 
-declare_id!("FsWvTtjRgJGAD3R12xA5kygG3qgRBg46PiN4PUygrCME");
+declare_id!("83UACmXh9BSawuPBUgLKaEngLRPTFrKPbihoxAathw6N");
 
 pub const PM_AMM_ID: Pubkey = pubkey!("GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y");
 pub const PYTH_RECEIVER_ID: Pubkey = pubkey!("rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ");

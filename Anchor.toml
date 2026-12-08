@@ -6,7 +6,7 @@ resolution = true
 skip-lint = false
 
 [programs.devnet]
-halley = "FsWvTtjRgJGAD3R12xA5kygG3qgRBg46PiN4PUygrCME"
+halley = "83UACmXh9BSawuPBUgLKaEngLRPTFrKPbihoxAathw6N"
 
 [provider]
 cluster = "devnet"

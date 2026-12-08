@@ -1,5 +1,5 @@
 //! End-to-end tests of the Halley guard in LiteSVM, against the real pm-AMM and Metaplex token metadata programs
-//! dumped from devnet (tests/fixtures, fetched by CI; see .github/workflows/program.yml).
+//! dumped from devnet (tests-program/fixtures, fetched by ci/program.sh).
 //! Pyth prices are `PriceUpdateV2` accounts owned by the Pyth receiver, written the way the receiver writes them.
 use anchor_lang::{InstructionData, ToAccountMetas};
 use halley::logic::{DIR_ABOVE, DIR_BELOW, OUTCOME_NO, OUTCOME_YES, PRICE_UPDATE_V2_DISC};
@@ -32,11 +32,11 @@ struct Env {
 }
 
 fn fixture(name: &str) -> Vec<u8> {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
+    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures").join(name);
     std::fs::read(&p).unwrap_or_else(|_| panic!("missing fixture {p:?}: run the CI dump step"))
 }
 fn program_so() -> Vec<u8> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/deploy/halley.so");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../target/deploy/halley.so");
     std::fs::read(&root).expect("build the program first: cargo build-sbf")
 }
 fn pda(seeds: &[&[u8]], program: &Pubkey) -> Pubkey {

@@ -1,5 +1,6 @@
 [workspace]
 members = ["programs/halley"]
+exclude = ["tests-program"]
 resolver = "3"
 
 [profile.release]

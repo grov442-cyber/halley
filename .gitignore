@@ -4,4 +4,5 @@ node_modules
 .railway-token
 !.env.example
 target/
-programs/halley/tests/fixtures/
+tests-program/fixtures/
+tests-program/target/

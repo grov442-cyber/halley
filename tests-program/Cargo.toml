@@ -1,0 +1,19 @@
+[package]
+name = "halley-program-tests"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "End-to-end tests of the Halley guard program in LiteSVM against the real pm-AMM"
+
+# its own workspace, so test-only dependencies never reach the program build
+[workspace]
+
+[dependencies]
+
+[dev-dependencies]
+halley = { path = "../programs/halley", features = ["no-entrypoint"] }
+anchor-lang = "0.31.1"
+litesvm = "0.6.1"
+solana-sdk = "2.2"
+spl-token = { version = "7", features = ["no-entrypoint"] }
+spl-associated-token-account = { version = "6", features = ["no-entrypoint"] }
