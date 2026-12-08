@@ -3,6 +3,7 @@ name = "halley"
 version = "0.1.0"
 description = "Halley guard: touch markets on the pm-AMM, opened, touched and settled on chain from Pyth, with instant payout at the touch"
 edition = "2021"
+rust-version = "1.84"
 license-file = "../../LICENSE"
 
 [lib]

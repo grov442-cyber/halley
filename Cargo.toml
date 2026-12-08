@@ -1,6 +1,6 @@
 [workspace]
 members = ["programs/halley"]
-resolver = "2"
+resolver = "3"
 
 [profile.release]
 overflow-checks = true
