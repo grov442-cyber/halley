@@ -33,5 +33,5 @@ if ! command -v anchor >/dev/null 2>&1; then
   cargo install --git https://github.com/solana-foundation/anchor --tag v0.31.1 anchor-cli --locked -q || echo "anchor-cli did not install"
 fi
 if command -v anchor >/dev/null 2>&1; then
-  anchor idl build -p halley -o target/deploy/halley.so.idl.json && echo "IDL bytes: $(wc -c < target/deploy/halley.so.idl.json)" || echo "IDL build failed (non-fatal)"
+  ANCHOR_LOG=true anchor idl build -p halley -o target/deploy/halley.so.idl.json 2>&1 | tail -40; [ -s target/deploy/halley.so.idl.json ] && echo "IDL bytes: $(wc -c < target/deploy/halley.so.idl.json)" || echo "IDL build failed (non-fatal)"
 fi
