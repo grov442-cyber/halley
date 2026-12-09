@@ -21,7 +21,15 @@ const FEEDS = {
   SOL: "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d",
   BTC: "e62df6c8b4a85fe1a67db44dc12de5db330f7ac66b72dc658afedf0f4a415b43",
   ETH: "ff61491a931112ddf1bd8147cd1b641375f79f5825126d665480874634fd0ace",
+  // Solana ecosystem tokens whose Pyth push feeds are kept fresh on devnet (sponsored, updated every few minutes)
+  JUP: "0a0408d619e9380abad35060f9192039ed5042fa6f82301d0e48bb52be830996",
+  PYTH: "0bbf28e9a841a1cc788f6a361b17ca072d0ea3098a1e5df1c3922d06719579ff",
+  RAY: "91568baa8beb53db23eb3fb7f22c6e8bd303d103919e19733f2bb642d3e7987a",
+  DOGE: "dcef50dd0a4cd2dcc17e45df1676dcb336a11a61c69df7a0299b0150c672d25c",
 };
+/** Oldest Pyth price (seconds) the program accepts for listing, per feed: slower sponsored feeds get a wider window. */
+const MAX_AGE = { SOL: 120, BTC: 120, ETH: 120, JUP: 900, PYTH: 900, RAY: 900, DOGE: 900 };
+const maxAge = (sym) => MAX_AGE[sym] ?? 120;
 const conn = () => chain.connection;
 const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b; };
 const u64 = (n) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(n)); return b; };
@@ -225,6 +233,17 @@ async function readPrice(sym) {
   return { raw: price, expo, price: price * 10 ** expo, conf: conf * 10 ** expo, publishTime: t, account: pushFeed(sym).toBase58() };
 }
 
+/** Registers every feed in FEEDS the program does not know yet (run on each keeper tick, so new feeds need no redeploy). */
+async function ensureFeeds() {
+  const kp = chain.keypair(), out = [];
+  for (const sym of Object.keys(FEEDS)) {
+    if (await conn().getAccountInfo(feedPda(sym))) continue;
+    out.push(await send([ix("upsert_feed", [key(kp.publicKey, true, true), key(CONFIG()), key(feedPda(sym), false, true), key(SystemProgram.programId)],
+      Buffer.concat([Buffer.from(FEEDS[sym], "hex"), str(sym), u32(maxAge(sym)), u16(100), Buffer.from([1])]))], [kp]));
+  }
+  return out;
+}
+
 /** One-time setup after the first deploy: config, the three Pyth feeds, the reserve account. */
 async function setup() {
   const kp = chain.keypair(), mint = new PublicKey(chain.USDC_MINT);
@@ -232,11 +251,7 @@ async function setup() {
   if (!(await conn().getAccountInfo(CONFIG()))) {
     out.push(await send([ix("initialize", [key(kp.publicKey, true, true), key(CONFIG(), false, true), key(mint), key(SystemProgram.programId)], Buffer.concat([kp.publicKey.toBuffer(), i64(600)]))], [kp]));
   }
-  for (const sym of Object.keys(FEEDS)) {
-    if (await conn().getAccountInfo(feedPda(sym))) continue;
-    out.push(await send([ix("upsert_feed", [key(kp.publicKey, true, true), key(CONFIG()), key(feedPda(sym), false, true), key(SystemProgram.programId)],
-      Buffer.concat([Buffer.from(FEEDS[sym], "hex"), str(sym), u32(120), u16(100), Buffer.from([1])]))], [kp]));
-  }
+  out.push(...await ensureFeeds());
   const auth = AUTH();
   out.push(await send([
     createAssociatedTokenAccountIdempotentInstruction(kp.publicKey, getAssociatedTokenAddressSync(mint, auth, true), auth, mint),
@@ -322,5 +337,5 @@ async function reserve() {
   try { const b = await conn().getTokenAccountBalance(getAssociatedTokenAddressSync(new PublicKey(chain.USDC_MINT), AUTH(), true)); return Number(b.value.uiAmount) || 0; } catch { return 0; }
 }
 
-module.exports = { fundReserve, programId, status, deploy, setup, createTouchMarket, recordTouch, resolve, sealOdds, buildPayAtTouch, vaultClaim, touch, config, reserve, readPrice, FEEDS,
+module.exports = { ensureFeeds, maxAge, fundReserve, programId, status, deploy, setup, createTouchMarket, recordTouch, resolve, sealOdds, buildPayAtTouch, vaultClaim, touch, config, reserve, readPrice, FEEDS,
   authority: () => AUTH().toBase58(), touchPda: (m) => touchPda(new PublicKey(m)).toBase58() };

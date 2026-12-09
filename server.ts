@@ -1891,11 +1891,9 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
     case "/api/underwrite": return send(res, 200, await cached("uw", 60e3, underwrite));
     case "/api/positions/examples": {
       // only wallets that hold an open position right now
-      return send(res, 200, await cached("pos:examples", 600e3, async () => {
-        const all = await venues.examples(), live = [];
-        for (const w of all) { if (live.length >= 4) break; const r = await venues.positionsOf(w.address).catch(() => null); if (r?.positions.length) live.push({ ...w, n: r.positions.length }); }
-        return { wallets: live };
-      }));
+      // served from a copy refreshed in the background: finding live wallets reads mainnet and takes up to a minute
+      if (EXAMPLES) return send(res, 200, EXAMPLES);
+      return send(res, 200, await cached("pos:examples", 600e3, examplesScan));
     }
     case "/api/positions": {
       const addr = (q.get("address") ?? "").trim();
@@ -2631,6 +2629,17 @@ function recalScore(train: any[], test: any[]) {
     saidRaw: mean(test, r => r.p), saidCal: mean(test, r => plattOf(k, r.p)), happened: mean(test, r => y(r)) };
 }
 
+/* live example wallets (positions open right now), refreshed every 8 minutes so no visitor waits for the scan */
+let EXAMPLES: any = null;
+async function examplesScan() {
+  const all = await venues.examples(), live: any[] = [];
+  for (const w of all) { if (live.length >= 4) break; const r = await venues.positionsOf(w.address).catch(() => null); if (r?.positions.length) live.push({ ...w, n: r.positions.length }); }
+  return { wallets: live, at: new Date().toISOString() };
+}
+const examplesTick = () => examplesScan().then(r => { if (r.wallets.length) EXAMPLES = r; }).catch(e => console.error("examples", e?.message));
+setTimeout(examplesTick, 30e3);
+setInterval(examplesTick, 8 * 60e3);
+
 /* ---------------- Phoenix liquidation autopsy ----------------
    For each recent Phoenix liquidation, the odds Halley had already put on record for that price: the live forecast made
    in the day before, for a level between the price then and the liquidation price, whose term covers the liquidation.
@@ -3158,6 +3167,9 @@ async function touchWatch() {
 const GUARD_PLAN = [
   { sym: "SOL", dist: 0.07, hours: 24 }, { sym: "SOL", dist: 0.12, hours: 168 },
   { sym: "BTC", dist: 0.05, hours: 24 }, { sym: "BTC", dist: 0.10, hours: 168 },
+  // Solana ecosystem tokens: one week, a wider line (they move more)
+  { sym: "JUP", dist: 0.18, hours: 168 }, { sym: "PYTH", dist: 0.18, hours: 168 },
+  { sym: "RAY", dist: 0.18, hours: 168 }, { sym: "DOGE", dist: 0.15, hours: 168 },
 ];
 let guardListing = false;
 const GUARD_RESERVE = Number(process.env.GUARD_RESERVE ?? 150);   // mUSDC the program's reserve keeps for paying at the touch
@@ -3184,7 +3196,7 @@ async function guardList() {
     for (const g of GUARD_PLAN) {
       if (open.some((r: any) => r.symbol === g.sym && Math.abs(Number(r.days) * 24 - g.hours) < 1)) continue;
       const px = await guard.readPrice(g.sym);
-      if (!px || Date.now() / 1000 - px.publishTime > 90) continue;
+      if (!px || Date.now() / 1000 - px.publishTime > guard.maxAge(g.sym) - 30) continue;
       const a = await assetInfo("c:" + g.sym);
       const line = Number((px.price * (1 - g.dist)).toPrecision(5));
       const fair = await touchSafe({ ...a, price: px.price }, line, g.hours);
@@ -3253,6 +3265,9 @@ async function programTick() {
     if (st.deployed && !(await guard.config())) {
       console.log("guard setup", JSON.stringify(await guard.setup()));
       setTimeout(() => guardList().catch(e => console.error("guard list", e?.message)), 10e3);
+    } else if (st.deployed) {
+      const added = await guard.ensureFeeds();
+      if (added.length) { console.log("guard feeds", JSON.stringify(added)); setTimeout(() => guardList().catch(e => console.error("guard list", e?.message)), 10e3); }
     }
   } catch (e: any) { console.error("guard", String(e?.message ?? e).slice(0, 300), JSON.stringify(e?.logs ?? e?.transactionLogs ?? []).slice(-1500)); }
 }
