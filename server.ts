@@ -353,9 +353,20 @@ async function riskOf(a: Asset, side: "long" | "short", entry: number, leverage:
   const rawMax = k ? clampP(sigm((logit(maxRisk) - k.a) / k.b)) : maxRisk;
   const body: any = { asset: engineName(a), spot: a.price, entry, leverage, side, hours, maintenanceMargin: MM, maxRisk: rawMax };
   if (!a.engine) body.dailyCloses = (closes ?? await assetCloses(a)).slice(-400);
-  const r = await engine("/v1/risk", body);
+  let r = await engine("/v1/risk", body);
   if (!r || !Number.isFinite(r.touchProbability)) throw unavailable();
-  const raw = r.touchProbability, bl = !k && r.liquidationPrice > 0 ? blendOf(a.engine ? "engine" : "open", raw, Math.log(r.liquidationPrice / a.price), hours) : null;
+  // history anchor: the shown odds are 0.5 * raw + 0.5 * the history rate, so the leverage limit is asked again at the raw
+  // odds that keep the anchored odds under maxRisk (history rate taken at the first limit: farther levels only lower it)
+  if (!k && RECAL[a.engine ? "engine" : "open"]?.mode === "anchor" && Number(r.maxLeverageForRisk) > 1) {
+    const L = Number(r.maxLeverageForRisk), dL = Math.log(side === "long" ? 1 - 1 / L + MM : 1 + 1 / L - MM), b0 = histRate(dL, hours);
+    if (b0 != null && Number.isFinite(dL)) {
+      const r2 = await engine("/v1/risk", { ...body, maxRisk: Math.max(5e-4, 2 * maxRisk - b0) }).catch(() => null);
+      if (r2 && Number.isFinite(r2.touchProbability)) r = { ...r, maxLeverageForRisk: r2.maxLeverageForRisk };
+    }
+  }
+  const mdl = a.engine ? "engine" : "open", dist = r.liquidationPrice > 0 ? Math.log(r.liquidationPrice / a.price) : NaN;
+  const bl = k || !Number.isFinite(dist) ? null : RECAL[mdl]?.mode === "anchor" ? anchored(r.touchProbability, dist, hours) : blendOf(mdl, r.touchProbability, dist, hours);
+  const raw = r.touchProbability;
   const touch = k ? plattOf(k, raw) : bl ?? raw;
   return { liquidationPrice: r.liquidationPrice, touch, touchRaw: raw, recalibrated: Boolean(k) || bl != null,
     maxLeverage: r.maxLeverageForRisk ?? null, source: r.source ?? "engine", calibration: r.calibration ?? null };
@@ -1912,6 +1923,18 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
       }
       return st;
     }));
+    case "/api/checks.csv": {
+      // every scored forecast, raw odds as logged: recompute any accuracy number on the site yourself
+      const run = ["back", "fwd", "pos"].includes(q.get("run") ?? "") ? q.get("run")! : "fwd";
+      const model = ["engine", "open"].includes(q.get("model") ?? "") ? q.get("model")! : "engine";
+      const csv = await cached(`checkscsv:${run}:${model}`, 10 * 60e3, async () => {
+        const rows = await dbq(`select id, asset, made_at, spot, level, dist, hours, p, due_at, touched, extreme from checks where run = $1 and model = $2 and touched is not null order by made_at, id limit 200000`, [run, model]);
+        return "id,asset,made_at,spot,level,dist,hours,p,due_at,touched,extreme\n" + rows.map((r: any) =>
+          [r.id, r.asset, new Date(r.made_at).toISOString(), r.spot, r.level, Number(r.dist).toFixed(5), r.hours, Number(r.p).toFixed(5), new Date(r.due_at).toISOString(), r.touched ? 1 : 0, r.extreme ?? ""].join(",")).join("\n") + "\n";
+      });
+      res.writeHead(200, { "content-type": "text/csv; charset=utf-8", "cache-control": "public, max-age=600", "access-control-allow-origin": "*" });
+      return res.end(csv);
+    }
     case "/api/phoenix/liquidations": {
       const sym = (q.get("coin") ?? "SOL").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12) || "SOL";
       return send(res, 200, await cached("phxliq:" + sym, 60e3, async () => {
@@ -2750,8 +2773,8 @@ async function commitsApi(path: string) {
 }
 async function recalFit() {
   if (!pool) return;
-  const rows = (await q(`select run, model, made_at, dist, hours, p, touched from checks where touched is not null order by made_at`))
-    .map((r: any) => ({ ...r, p: Number(r.p), dist: Number(r.dist), made_at: new Date(r.made_at).toISOString() }));
+  const rows = (await q(`select run, model, made_at, due_at, dist, hours, p, touched from checks where touched is not null order by made_at`))
+    .map((r: any) => ({ ...r, p: Number(r.p), dist: Number(r.dist), made_at: new Date(r.made_at).toISOString(), due_at: new Date(r.due_at).toISOString() }));
   const out: any = {};
   const backOpen = rows.filter(r => r.run === "back" && r.model === "open"), fwdOpen = rows.filter(r => r.run === "fwd" && r.model === "open");
   if (backOpen.length > 500 && fwdOpen.length > 100) out.open = { fitOn: "replay of history", testOn: "live test", ...recalScore(backOpen, fwdOpen),
@@ -2762,22 +2785,69 @@ async function recalFit() {
     out.engine = { fitOn: "first 60% of live checks", testOn: "last 40%, never seen", ...recalScore(fwdEng.filter(r => r.made_at < cut), fwdEng.filter(r => r.made_at >= cut)),
       use: fitPlatt(fwdEng.map(r => ({ p: r.p, y: r.touched ? 1 : 0 }))) };
   }
+  // history anchor: the long-run touch rate by term and signed distance, fit only on replay checks that closed before the
+  // first live check (so no live outcome leaks in), then mixed 50/50 with the model. The weight is fixed, not fit.
+  const liveStart = rows.find(r => r.run === "fwd")?.made_at;
+  const hist = liveStart ? backOpen.filter(r => r.due_at < liveStart) : [];
+  HIST = hist.length > 2000 ? { w: fitLogit(hist.map(r => ({ x: histFeats(r.dist, r.hours), y: r.touched ? 1 : 0 }))), n: hist.length, until: liveStart } : null;
+  if (HIST) for (const m of ["engine", "open"] as const) {
+    const live = m === "engine" ? fwdEng : fwdOpen, s = out[m];
+    if (!s || live.length < 150) continue;
+    Object.assign(s, anchorScore(live));
+  }
   const pools: any = { engine: fwdEng, open: [...backOpen, ...fwdOpen] };
   for (const m of ["engine", "open"] as const) {
     const s = out[m]; if (!s) { RECAL[m] = null; continue; }
     // whichever wins on checks it never saw: Platt scaling or the blend with the base rate; neither if raw wins
     const platt = s.brierCal < s.brierRaw && Math.abs(s.use.b) < 10, blend = s.brierBlend < s.brierRaw && s.w < 1;
     s.mode = platt && blend ? (s.brierBlend < s.brierCal ? "blend" : "platt") : blend ? "blend" : platt ? "platt" : null;
+    // the anchor wins outright only when its gain over raw holds across resampled rounds (95% range below zero)
+    // (scored on all live checks, against the raw odds on the same checks; the other methods were scored on their own held-out part)
+    if (s.brierAnchor != null && s.anchorHi < 0) s.mode = "anchor";
     s.on = Boolean(s.mode);
     if (s.mode === "blend") s.base = baseTable(pools[m]);
     RECAL[m] = s;
   }
   RECAL_AT = new Date().toISOString();
   cache.delete("quality");
-  console.log("recal", JSON.stringify(Object.fromEntries(Object.entries(out).map(([m, s]: any) => [m, { on: s.on, mode: s.mode, raw: s.brierRaw.toFixed(4), cal: s.brierCal.toFixed(4), blend: s.brierBlend.toFixed(4), w: s.w, ref: s.brierRef.toFixed(4) }]))));
+  console.log("recal", JSON.stringify(Object.fromEntries(Object.entries(out).map(([m, s]: any) => [m, { on: s.on, mode: s.mode, raw: s.brierRaw.toFixed(4), cal: s.brierCal.toFixed(4), blend: s.brierBlend.toFixed(4), w: s.w, ref: s.brierRef.toFixed(4),
+    anchor: s.brierAnchorRaw != null ? `${s.brierAnchorRaw.toFixed(4)}->${s.brierAnchor.toFixed(4)} [${s.anchorLo?.toFixed(4)},${s.anchorHi?.toFixed(4)}] n=${s.anchorN}` : null }]))));
 }
 let RECAL_AT: string | null = null;
 const recalOn = (m: "engine" | "open") => RECAL[m]?.mode === "platt" ? RECAL[m].use as Platt : null;
+/* ---- history anchor ---- */
+let HIST: { w: number[]; n: number; until: string } | null = null;
+/** Features of the long-run touch rate: distance scaled by sqrt(term), its square, and the side (down moves have fatter tails). */
+function histFeats(dist: number, hours: number) { const sc = Math.abs(dist) / Math.sqrt(hours / 24), dn = dist < 0 ? 1 : 0; return [1, sc, sc * sc, dn, dn * sc]; }
+function fitLogit(rows: { x: number[]; y: number }[], lam = 1) {
+  const k = rows[0].x.length; let w = new Array(k).fill(0);
+  for (let it = 0; it < 50; it++) {
+    const g = new Array(k).fill(0), H = Array.from({ length: k }, () => new Array(k).fill(0));
+    for (const r of rows) { const qv = sigm(r.x.reduce((t, v, i) => t + v * w[i], 0)), e = qv - r.y, v = qv * (1 - qv); for (let i = 0; i < k; i++) { g[i] += e * r.x[i]; for (let j = 0; j < k; j++) H[i][j] += v * r.x[i] * r.x[j]; } }
+    for (let i = 0; i < k; i++) { g[i] += lam * w[i]; H[i][i] += lam; }
+    const M = H.map((row, i) => [...row, g[i]]);
+    for (let c = 0; c < k; c++) {
+      let pv = c; for (let r = c + 1; r < k; r++) if (Math.abs(M[r][c]) > Math.abs(M[pv][c])) pv = r;
+      [M[c], M[pv]] = [M[pv], M[c]];
+      for (let r = 0; r < k; r++) if (r !== c) { const f = M[r][c] / M[c][c]; for (let cc = c; cc <= k; cc++) M[r][cc] -= f * M[c][cc]; }
+    }
+    w = w.map((x, i) => x - M[i][k] / M[i][i]);
+  }
+  return w;
+}
+const histRate = (dist: number, hours: number) => HIST ? sigm(histFeats(dist, hours).reduce((t, v, i) => t + v * HIST!.w[i], 0)) : null;
+const anchored = (p: number, dist: number, hours: number) => { const b = histRate(dist, hours); return b == null ? p : clampP(0.5 * p + 0.5 * b); };
+/** Anchor vs raw on live checks the anchor never saw, with a 95% range resampling whole rounds. */
+function anchorScore(live: any[]) {
+  const y = (r: any) => r.touched ? 1 : 0;
+  const d = live.map(r => ({ g: r.made_at.slice(0, 13), raw: (r.p - y(r)) ** 2, an: (anchored(r.p, r.dist, r.hours) - y(r)) ** 2 }));
+  const groups = [...new Set(d.map(e => e.g))].map(g => d.filter(e => e.g === g));
+  const diffs: number[] = []; let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 1000; i++) { const pick = groups.map(() => groups[Math.floor(rnd() * groups.length)]).flat(); diffs.push(pick.reduce((t, e) => t + e.an - e.raw, 0) / pick.length); }
+  diffs.sort((a, b) => a - b);
+  return { brierAnchorRaw: d.reduce((t, e) => t + e.raw, 0) / d.length, brierAnchor: d.reduce((t, e) => t + e.an, 0) / d.length, anchorN: d.length, anchorRounds: groups.length,
+    anchorLo: diffs[25], anchorHi: diffs[975], anchorHistN: HIST?.n, anchorHistUntil: HIST?.until };
+}
 /** Base rate of touches by term and distance (1% steps), from scored checks. */
 function baseTable(rows: any[]) {
   const t: Record<string, { n: number; k: number }> = {};

@@ -113,6 +113,15 @@ the engine said 26% on average and 33% of levels were touched (Brier skill −21
   weight chosen on the earlier checks. Whichever wins on unseen checks is used; neither if the raw odds win. Today the
   open model uses the blend (Brier 0.1835 raw → 0.1802 Platt → 0.1790 blend, 50% model) and the engine keeps its raw
   odds (both corrections made its unseen checks worse). Refit every 6 hours; every check keeps logging the raw odds.
+- **History anchor for the engine.** The engine's live misses were regime misses: in the Dec 4 crash it said 18% and
+  50% happened, then in the calm after it said 23% and 5% happened; down moves had fatter tails than it priced. So its
+  odds are mixed 50/50 with the long-run touch rate by term and signed distance, fit only on 15,936 replay checks that
+  closed before the first live check (no live outcome leaks in; the weight is fixed, not fit). On all 952 live engine
+  checks: Brier 0.1888 → 0.1721, 95% range of the change −0.035 … −0.001 resampling whole rounds, better on 4 of 5
+  days. It is used only while that range stays below zero; leverage limits are asked at the raw odds that keep the
+  anchored odds under the limit. For the open model the range still includes zero, so it keeps the blend.
+- **Every scored forecast is public:** `/api/checks.csv?run=fwd&model=engine` (also `open`, `back`, `pos`). Recompute
+  any accuracy number on the site yourself.
   The scores are live on https://halley.live/judge.
 - **Pre-registered on Solana.** Within minutes of each round, the new live checks are written one per line, hashed
   with SHA-256, and the hash goes on Solana in a memo transaction from the treasury, before any of them can be scored.
