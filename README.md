@@ -115,7 +115,7 @@ the engine said 26% on average and 33% of levels were touched (Brier skill −21
   odds (both corrections made its unseen checks worse). Refit every 6 hours; every check keeps logging the raw odds.
 - **History anchor for the engine.** The engine's live misses were regime misses: in the Dec 4 crash it said 18% and
   50% happened, then in the calm after it said 23% and 5% happened; down moves had fatter tails than it priced. So its
-  odds are mixed 50/50 with the long-run touch rate by term and signed distance, fit only on 15,936 replay checks that
+  odds are mixed 50/50 with the long-run touch rate by term and signed distance, fit only on the ~16,000 replay checks that
   closed before the first live check (no live outcome leaks in; the weight is fixed, not fit). On all 952 live engine
   checks: Brier 0.1888 → 0.1721, 95% range of the change −0.035 … −0.001 resampling whole rounds, better on 4 of 5
   days. It is used only while that range stays below zero; leverage limits are asked at the raw odds that keep the
