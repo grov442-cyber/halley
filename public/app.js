@@ -585,20 +585,33 @@ function renderMV() {
   $('#buyNo') && ($('#buyNo').onclick = () => trade('buyNo'));
   $('#claim') && ($('#claim').onclick = () => trade('claim'));
   $('#payNow') && ($('#payNow').onclick = () => trade('payNow'));
+  // keep me covered: on a policy the wallet holds YES in, renew it at each close from a budget approved once
+  const policy = m.kind === 'touch' && [4, 24, 72, 168].includes(Math.round((m.days || 0) * 24));
+  if (policy && !touched && !closed && pos?.yes > 0 && S.me) {
+    const k = m.keep;
+    $('#mkTrade').insertAdjacentHTML('beforeend', k?.active
+      ? `<div class="mk-keep"><b>Keep me covered: on.</b> ${k.renewals ? `Renewed ${k.renewals}×. ` : ''}${k.times_left} renewal${k.times_left > 1 ? 's' : ''} of ${(+k.amount).toFixed(2)} mUSDC left, each at the position's liquidation price then. <button class="lnk" id="kpStop" type="button">Stop</button></div>`
+      : `<div class="mk-keep"><b>Keep me covered</b> <span class="t3">renews this cover at each close, at the liquidation price then. One signature approves the budget; Halley can spend nothing else, and it stops when the position closes.</span>
+         <div class="mk-keep-r"><label class="amt"><span>Each term</span><input id="kpAmt" type="number" min="0.1" max="100" step="0.5" value="5" inputmode="decimal"><span class="t3">mUSDC</span></label>
+         <label class="amt"><span>Times</span><input id="kpTimes" type="number" min="1" max="12" step="1" value="4" inputmode="numeric"></label>
+         <button class="btn" id="keepCovered" type="button">Keep me covered</button></div></div>`);
+    $('#keepCovered') && ($('#keepCovered').onclick = () => trade('keepCovered'));
+    $('#kpStop') && ($('#kpStop').onclick = async () => { await api('/api/cover/keep/stop', { method: 'POST', body: JSON.stringify({ id: k.id }) }); toast('Keep me covered stopped. Revoke the approve in your wallet to be sure.'); MV = await api('/api/market?pda=' + MV.pda); renderMV(); });
+  }
   $('#mkScan').href = `https://solscan.io/account/${m.pda}?cluster=devnet`;
   $('#mkBlink').onclick = () => { navigator.clipboard?.writeText(blinkUrl(m.pda)); toast('Blink copied: trade it from X, Telegram or Discord'); };
   $('#mkErr').classList.add('hidden');
 }
 async function trade(action) {
   if (!S.me) { mClose(); return openModal(); }
-  const amount = Number($('#mkAmt')?.value || 0), btn = $('#' + action);
+  const keep = action === 'keepCovered', amount = Number((keep ? $('#kpAmt') : $('#mkAmt'))?.value || 0), btn = $('#' + action);
   const was = btn.textContent; btn.disabled = true; btn.textContent = 'Signing…';
   try {
-    const prep = await api('/api/trade', { method: 'POST', body: JSON.stringify({ pda: MV.pda, action, amount }) });
+    const prep = await api('/api/trade', { method: 'POST', body: JSON.stringify({ pda: MV.pda, action, amount, times: keep ? Number($('#kpTimes')?.value || 4) : undefined, wallet: keep ? (POS.res?.address || undefined) : undefined }) });
     if (prep.summary?.out && action !== 'payNow') $('#mkQuote').textContent = `≈ ${prep.summary.out.toFixed(2)} ${action === 'buyYes' ? 'YES' : 'NO'} for ${amount} mUSDC (fee ${prep.summary.fee.toFixed(2)})`;
     btn.textContent = 'Sending…';
     const r = await signAndSend(prep);
-    toast(action === 'claim' ? 'Winnings claimed' : action === 'payNow' ? 'Paid at the touch by the program' : 'Done. Position updated');
+    toast(action === 'claim' ? 'Winnings claimed' : action === 'payNow' ? 'Paid at the touch by the program' : keep ? `Keep me covered is on: up to ${prep.summary.times} renewals of ${prep.summary.amount} mUSDC` : 'Done. Position updated');
     await refreshBal(); MV = await api('/api/market?pda=' + MV.pda); renderMV(); loadLive(); loadAccount();
     const q = $('#mkQuote'); if (q) q.innerHTML = `<a href="https://solscan.io/tx/${r.signature}?cluster=devnet" target="_blank" rel="noopener">View transaction</a>`;
   } catch (e) {
@@ -994,8 +1007,17 @@ async function pacAct(i, act, btn) {
     $('#posEx').innerHTML = wallets.length ? 'Try a live wallet, active Phoenix and top Jupiter traders right now: ' + wallets.map(w => `<button type="button" class="lnk num" data-a="${esc(w.address)}">${esc(short(w.address))} · ${esc(w.coin)}</button>`).join(' ') : '';
     $('#posEx').querySelectorAll('[data-a]').forEach(x => x.addEventListener('click', () => loadPositions(x.dataset.a)));
   } catch { $('#posEx').textContent = ''; }
-  const w = params.get('w'); if (w) loadPositions(w);
+  const w = params.get('w'), want = params.get('act') === 'margin' ? (params.get('s') || '').toUpperCase() : '';
+  if (w) { await loadPositions(w); if (want) marginFocus(want); }
 })();
+/* from a Telegram alert's "Add $X margin": bring the position's margin button into view, signed by the wallet itself */
+function marginFocus(coin) {
+  const ps = POS.res?.positions ?? [], i = ps.findIndex(p => p.coin === coin);
+  const b = i >= 0 ? document.querySelector(`[data-act="margin"][data-i="${i}"]`) : null;
+  if (b) { b.scrollIntoView({ block: 'center', behavior: 'smooth' }); b.classList.add('pulse'); toast(`${b.textContent}: one signature in your wallet`); return; }
+  if (i >= 0) document.querySelectorAll('.pc')[i]?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  toast(!S.me ? `Sign in with this wallet to add margin to ${coin}` : ps[i]?.venue === 'hyperliquid' ? `Add margin to ${coin} from Trade → Hyperliquid` : `No margin to add on ${coin} right now`);
+}
 
 /* ================= sell cover: crowd against the engine now, on every live market ================= */
 const WHY = { touched: 'already touched', far: 'too far to price', closing: 'closing', engine: 'engine off' };

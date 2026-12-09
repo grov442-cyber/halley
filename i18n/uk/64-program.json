@@ -17,5 +17,21 @@
  "Check it yourself": "Перевір сам",
  "autopsy: Halley's odds before each": "розбір: шанси Halley перед кожною",
  "Touch on record at {0} · Pyth time {1} UTC. YES can be paid now from the program's reserve ({2} mUSDC).": "Дотик записано на {0} · час Pyth {1} UTC. YES можна отримати зараз з резерву програми ({2} mUSDC).",
- "YES holders can be paid now by the program.": "Власникам YES програма може заплатити вже зараз."
+ "YES holders can be paid now by the program.": "Власникам YES програма може заплатити вже зараз.",
+ "Add {0} margin on Phoenix": "Додати {0} маржі на Phoenix",
+ "Add {0} collateral on Jupiter": "Додати {0} застави на Jupiter",
+ "Open Phoenix": "Відкрити Phoenix",
+ "Open Jupiter Perps": "Відкрити Jupiter Perps",
+ "{0}: one signature in your wallet": "{0}: один підпис у твоєму гаманці",
+ "Sign in with this wallet to add margin to {0}": "Увійди з цим гаманцем, щоб додати маржу в {0}",
+ "Add margin to {0} from Trade → Hyperliquid": "Додай маржу в {0} у розділі Торгівля → Hyperliquid",
+ "No margin to add on {0} right now": "Зараз у {0} не треба додавати маржу",
+ "Nothing to do now: the position is under the limit": "Зараз нічого робити не треба: позиція в межах ліміту",
+ "Keep me covered": "Тримати мене застрахованим",
+ "Each term": "За кожен строк",
+ "Times": "Разів",
+ "Stop": "Зупинити",
+ "Keep me covered is on: up to {0} renewals of {1} mUSDC": "Автопродовження увімкнено: до {0} продовжень по {1} mUSDC",
+ "Keep me covered stopped. Revoke the approve in your wallet to be sure.": "Автопродовження зупинено. Для певності відклич дозвіл у гаманці.",
+ "renews this cover at each close, at the liquidation price then. One signature approves the budget; Halley can spend nothing else, and it stops when the position closes.": "продовжує цю страховку після кожного закриття, за ціною ліквідації на той момент. Один підпис затверджує бюджет; більше Halley нічого витратити не може, і все зупиняється, коли позицію закрито."
 }

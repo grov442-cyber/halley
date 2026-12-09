@@ -358,5 +358,58 @@ async function wallet(user, pdas = []) {
   return { address: user, sol: lamports / LAMPORTS_PER_SOL, usdc, positions };
 }
 
-module.exports = { depositLiquidity, keypair, connection, thinMarket, exitClock, keeperNudge, treasuryUsdc, memo, closeMarket, reclaimMarket, grantUsdc, buildPacificaFund, PAC_USDC: PAC_USDC.toBase58(), PROGRAM_ID: PROGRAM_ID.toBase58(), USDC_MINT: USDC_MINT.toBase58(), builderStatus, topUpBuilder, faucet, treasury, buildPayment,
+/* ---------- keep me covered: the user lets Halley spend a budget of their mUSDC to renew a policy ----------
+   One SPL approve (the user signs it once): Halley's devnet wallet becomes the delegate of the user's mUSDC account for
+   that budget and nothing more. At each renewal Halley pulls the premium as delegate, buys YES on the new market and sends
+   every YES it bought to the user. All three are plain transactions on chain; revoking the approve stops it. */
+async function buildApprove(user, amount) {
+  const owner = pk(user), kp = keypair();
+  if (!kp) throw Object.assign(new Error("chain_not_configured"), { status: 503 });
+  const raw = Math.round(amount * 1e6);
+  if (!(raw >= 100_000 && raw <= 2_000_000_000)) throw Object.assign(new Error("bad_amount"), { status: 400 });
+  const { createApproveCheckedInstruction } = require("@solana/spl-token");
+  const sponsor = (await connection.getBalance(owner)) < 0.01 * LAMPORTS_PER_SOL, payer = sponsor ? kp.publicKey : owner;
+  const ata = getAssociatedTokenAddressSync(USDC_MINT, owner);
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
+  const tx = new Transaction({ feePayer: payer, blockhash, lastValidBlockHeight }).add(
+    createAssociatedTokenAccountIdempotentInstruction(payer, ata, owner, USDC_MINT),
+    createApproveCheckedInstruction(ata, USDC_MINT, kp.publicKey, owner, raw, 6));
+  return { tx: tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64"), message: tx.serializeMessage().toString("base64"), sponsored: sponsor };
+}
+/** What Halley may still spend from the user's mUSDC account (0 once revoked or spent), and the balance there. */
+async function allowance(user) {
+  const kp = keypair(); if (!kp) return { delegated: 0, balance: 0 };
+  const { getAccount } = require("@solana/spl-token");
+  const a = await getAccount(connection, getAssociatedTokenAddressSync(USDC_MINT, pk(user))).catch(() => null);
+  if (!a) return { delegated: 0, balance: 0 };
+  const mine = a.delegate && a.delegate.equals(kp.publicKey);
+  return { delegated: mine ? Number(a.delegatedAmount) / 1e6 : 0, balance: Number(a.amount) / 1e6 };
+}
+/** Renewal: pull `amount` mUSDC as delegate, buy YES on `pda`, send all of it to the user. Returns both signatures and the YES sent. */
+async function renewBuy(user, pda, amount) {
+  const kp = keypair(); if (!kp) throw Object.assign(new Error("chain_not_configured"), { status: 503 });
+  const { getAccount } = require("@solana/spl-token");
+  const { sendAndConfirmTransaction } = require("@solana/web3.js");
+  const owner = pk(user), market = pk(pda), c = ro();
+  const m = await c.fetchMarket(market);
+  if (!m) throw Object.assign(new Error("not_found"), { status: 404 });
+  const raw = Math.round(amount * 1e6), q = quoteSwap(m, "usdcToYes", raw);
+  if (!(q.out > 0)) throw Object.assign(new Error("too_small"), { status: 400 });
+  const yesMint = c.yesMint(market), myYes = getAssociatedTokenAddressSync(yesMint, kp.publicKey);
+  const before = await getAccount(connection, myYes).then(a => a.amount).catch(() => 0n);
+  const pull = new Transaction().add(
+    ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }),
+    createTransferCheckedInstruction(getAssociatedTokenAddressSync(USDC_MINT, owner), USDC_MINT, getAssociatedTokenAddressSync(USDC_MINT, kp.publicKey), kp.publicKey, raw, 6),
+    ...[yesMint, c.noMint(market)].map(mint => createAssociatedTokenAccountIdempotentInstruction(kp.publicKey, getAssociatedTokenAddressSync(mint, kp.publicKey), kp.publicKey, mint)),
+    await c.ix.swap({ signer: kp.publicKey, market, direction: "usdcToYes", amountIn: raw, minOutput: Math.floor((q.out * 9_900) / 10_000), creatorAuthority: m.authority }));
+  const pullSig = await sendAndConfirmTransaction(connection, pull, [kp], { commitment: "confirmed" });
+  const after = await getAccount(connection, myYes).then(a => a.amount);
+  const got = after - before;
+  const userYes = getAssociatedTokenAddressSync(yesMint, owner);
+  const sendSig = await sendAndConfirmTransaction(connection, new Transaction().add(
+    createAssociatedTokenAccountIdempotentInstruction(kp.publicKey, userYes, owner, yesMint),
+    createTransferCheckedInstruction(myYes, yesMint, userYes, kp.publicKey, got, 6)), [kp], { commitment: "confirmed" });
+  return { pullSig, sendSig, yes: Number(got) / 1e6 };
+}
+module.exports = { buildApprove, allowance, renewBuy, depositLiquidity, keypair, connection, thinMarket, exitClock, keeperNudge, treasuryUsdc, memo, closeMarket, reclaimMarket, grantUsdc, buildPacificaFund, PAC_USDC: PAC_USDC.toBase58(), PROGRAM_ID: PROGRAM_ID.toBase58(), USDC_MINT: USDC_MINT.toBase58(), builderStatus, topUpBuilder, faucet, treasury, buildPayment,
   createMarket, readMarkets, resolveMarket, buildTrade, submit, messageOf, wallet };

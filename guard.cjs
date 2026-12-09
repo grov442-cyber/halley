@@ -43,15 +43,30 @@ const pulled = (sym) => Boolean(PULLED[sym]);
 // Hermes needs a Pyth API key since Aug 2026 (PYTH_API_KEY, Railway only); without it the long-tail feeds wait
 const HERMES = process.env.HERMES_URL || "https://hermes.pyth.network";
 const pullReady = () => Boolean(process.env.PYTH_API_KEY);
+const pullOk = (sym) => pullReady() && (ENTITLED.size === 0 || ENTITLED.has(sym));
 /** The latest signed Pyth update for a feed, off chain: price and the base64 update to post. */
-async function hermes(sym) {
+async function hermes(sym, probe = false) {
   if (!pullReady()) throw new Error("no_pyth_key");
-  const r = await fetch(`${HERMES}/v2/updates/price/latest?ids[]=${FEEDS[sym]}&encoding=base64`, { headers: { authorization: `Bearer ${process.env.PYTH_API_KEY}` }, signal: AbortSignal.timeout(10e3) });
-  if (!r.ok) throw new Error("hermes_" + r.status);
+  const key = String(process.env.PYTH_API_KEY).trim(), path = `/v2/updates/price/latest?ids[]=${FEEDS[sym]}&encoding=base64`;
+  let r = await fetch(HERMES + path, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10e3) });
+  // the same API is served by Douro Labs; try it before giving up
+  if (!r.ok && !process.env.HERMES_URL) r = await fetch("https://pyth.dourolabs.app/hermes" + path, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10e3) });
+  if (!r.ok) throw new Error("hermes_" + r.status + " " + (await r.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 400));
   const j = await r.json(), p = j.parsed?.[0]?.price;
   if (!p) throw new Error("hermes_empty");
   const expo = Number(p.expo);
   return { price: Number(p.price) * 10 ** expo, conf: Number(p.conf) * 10 ** expo, publishTime: Number(p.publish_time), data: j.binary.data };
+}
+/** Which feeds the Pyth key may read (its plan decides): logged once at start, so the long tail lists only those. */
+const ENTITLED = new Set();
+async function probeHermes() {
+  if (!pullReady()) return null;
+  const out = {};
+  for (const sym of Object.keys(FEEDS)) {
+    try { await hermes(sym, true); out[sym] = "ok"; ENTITLED.add(sym); } catch (e) { out[sym] = String(e.message).slice(0, sym === "BONK" ? 400 : 12); }
+    await new Promise(r => setTimeout(r, 400));
+  }
+  return out;
 }
 let receiver = null;
 /** Posts the latest Pyth update of a feed into its push account (shard 0). Returns the signatures. */
@@ -397,5 +412,5 @@ async function reserve() {
   try { const b = await conn().getTokenAccountBalance(getAssociatedTokenAddressSync(new PublicKey(chain.USDC_MINT), AUTH(), true)); return Number(b.value.uiAmount) || 0; } catch { return 0; }
 }
 
-module.exports = { pullReady, pulled, hermes, pushUpdate, freshPrice, ensureFeeds, maxAge, fundReserve, programId, status, deploy, setup, createTouchMarket, recordTouch, resolve, sealOdds, buildPayAtTouch, vaultClaim, touch, config, reserve, readPrice, FEEDS,
+module.exports = { probeHermes, pullOk, pullReady, pulled, hermes, pushUpdate, freshPrice, ensureFeeds, maxAge, fundReserve, programId, status, deploy, setup, createTouchMarket, recordTouch, resolve, sealOdds, buildPayAtTouch, vaultClaim, touch, config, reserve, readPrice, FEEDS,
   authority: () => AUTH().toBase58(), touchPda: (m) => touchPda(new PublicKey(m)).toBase58() };

@@ -1504,6 +1504,7 @@ async function prepareTrade(user: string, b: any) {
   const pda = String(b.pda ?? ""), action = String(b.action ?? ""), amount = Number(b.amount ?? 0);
   const m = await getMarket(pda);
   if (action === "payNow") return preparePayNow(user, m, amount);
+  if (action === "keepCovered") return prepareKeep(user, m, amount, b);
   if (action !== "claim" && (m.settledAt || m.resolvedOnChain)) throw new HttpError(409, "market_closed");
   if (m.touchedAt && (action === "buyYes" || action === "buyNo")) throw new HttpError(409, "touched");
   if ((action === "buyYes" || action === "buyNo") && closingSoon(m)) throw new HttpError(409, "closing");
@@ -1534,6 +1535,27 @@ async function preparePayNow(user: string, m: any, amount: number) {
   pending.set(ref, { message: t2.message, user, pda: m.pda, action: "payNow", amount: pay, shares: pay, exp: Date.now() + 120e3 });
   return { ref, tx: t2.tx, message: t2.message, summary: { out: pay, fee: 0, payNow: true, reserve: rsv } };
 }
+/* keep me covered: one approve (signed by the owner) lets Halley spend amount × times mUSDC to renew this policy at
+   each close, at the position's liquidation price then. Halley never holds more than one renewal's premium, and only
+   for the seconds between pulling it and sending the YES it bought. Stop any time; revoking the approve stops it too. */
+async function prepareKeep(user: string, m: any, amount: number, b: any) {
+  if (m.kind !== "touch" || !m.days) throw new HttpError(409, "not_a_policy");
+  const hours = Math.round(Number(m.days) * 24);
+  if (!POLICY_HOURS.includes(hours)) throw new HttpError(409, "not_a_policy");
+  const times = Math.round(Number(b.times ?? 4));
+  if (!(amount >= 0.1 && amount <= 100)) throw new HttpError(400, "bad_amount");
+  if (!(times >= 1 && times <= 12)) throw new HttpError(400, "bad_times");
+  const [{ n }] = await q(`select count(*)::int n from cover_renewals where owner = $1 and active`, [user]);
+  if (n >= 5) throw new HttpError(429, "keep_limit");
+  const pos = m.position ?? {};
+  const t = await chain.buildApprove(user, amount * times);
+  const ref = randomBytes(12).toString("hex");
+  for (const [k, v] of pending) if (v.exp < Date.now()) pending.delete(k);
+  pending.set(ref, { kind: "keep", message: t.message, user, pda: m.pda, action: "keepCovered", amount, exp: Date.now() + 120e3,
+    keep: { asset: m.mint ?? ("c:" + m.symbol), symbol: m.symbol, hours, times, wallet: String(b.wallet ?? "").trim().slice(0, 64) || null,
+      coin: pos.coin ?? m.symbol, side: pos.side ?? (m.dir === "below" ? "long" : "short"), venue: pos.venue ?? null } });
+  return { ref, tx: t.tx, message: t.message, summary: { keep: true, amount, times, budget: amount * times, hours, sponsored: t.sponsored } };
+}
 async function submitTrade(user: string, b: any) {
   const p = pending.get(String(b.ref ?? ""));
   if (!p || p.user !== user || p.exp < Date.now()) throw new HttpError(410, "expired");
@@ -1549,6 +1571,12 @@ async function submitTrade(user: string, b: any) {
   if (p.kind === "pfund") {
     await q(`insert into venue_actions (wallet, venue, action, amount, tx) values ($1,'pacifica','fund',$2,$3)`, [user, p.amount, sig]).catch(() => {});
     return { signature: sig, funded: p.amount };
+  }
+  if (p.kind === "keep") {
+    const k = p.keep;
+    const [r] = await q(`insert into cover_renewals (owner, pda, asset, symbol, hours, amount, times_left, wallet, coin, side, venue, approve_tx)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning id`, [user, p.pda, k.asset, k.symbol, k.hours, p.amount, k.times, k.wallet, k.coin, k.side, k.venue, sig]);
+    return { signature: sig, keep: { id: r.id, amount: p.amount, times: k.times } };
   }
   if (p.kind === "pro") {   // the payment confirmed on chain: extend the plan from today or from its current end
     const [a] = await q(`update accounts set plan_until = greatest(coalesce(plan_until, now()), now()) + make_interval(days => $2) where address = $1 returning plan_until`, [user, PLANS.pro.days]);
@@ -1957,7 +1985,15 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
         return t ? { touched: t.touched, touchPrice: t.touchAt, touchPublishTs: t.touchPublishTs || null, touchedBy: t.touched ? t.touchedBy : null,
           outcome: t.outcome, line: t.line, open: t.open, paidAtTouch: t.paidAtTouch, reserve: await guard.reserve() } : null;
       }).catch(() => null) : null;
-      return send(res, 200, { ...m, exit, onchain });
+      const me = sessionOf(req);
+      const keep = me ? (await dbq(`select id, amount, times_left, renewals, active, note from cover_renewals where owner = $1 and pda = $2 order by id desc limit 1`, [me, m.pda]))[0] ?? null : null;
+      return send(res, 200, { ...m, exit, onchain, keep });
+    }
+    case "/api/cover/keep/stop": {
+      const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed");
+      const b = await body(req);
+      await dbq(`update cover_renewals set active = false, note = 'stopped', updated_at = now() where owner = $1 and id = $2`, [me, Number(b.id)]);
+      return send(res, 200, { ok: true });
     }
     case "/api/pacifica": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await pacState(me), { "cache-control": "no-store" }); }
     case "/api/pacifica/fund": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await pacFund(me)); }
@@ -2654,6 +2690,46 @@ function recalScore(train: any[], test: any[]) {
     saidRaw: mean(test, r => r.p), saidCal: mean(test, r => plattOf(k, r.p)), happened: mean(test, r => y(r)) };
 }
 
+/* keep me covered: renew each kept policy in its last 15 minutes */
+let keeping = false;
+async function keepTick() {
+  if (keeping || !pool) return; keeping = true;
+  try {
+    const rows = await q(`select r.*, m.end_at, m.strike, m.spot, m.dir from cover_renewals r join markets m on m.pda = r.pda
+      where r.active and m.end_at < now() + interval '15 minutes' order by m.end_at limit 10`);
+    for (const r of rows) {
+      const stop = async (note: string, html: string) => {
+        await q(`update cover_renewals set active = false, note = $2, updated_at = now() where id = $1`, [r.id, note]);
+        await alertOwner(r.owner, "cover", html).catch(() => {});
+      };
+      try {
+        const al = await chain.allowance(r.owner);
+        if (al.delegated < r.amount - 1e-6) { await stop("allowance_gone", `<b>Keep me covered stopped</b> on ${hx(r.symbol)}: the approved budget is spent or was revoked.`); continue; }
+        if (al.balance < r.amount - 1e-6) { await stop("no_funds", `<b>Keep me covered stopped</b> on ${hx(r.symbol)}: not enough mUSDC in the wallet for the next term.`); continue; }
+        // the new line: the position's liquidation price now; without a wallet on file, the same distance as before
+        let barrier: number | null = null, mark: number | undefined;
+        if (r.wallet && r.coin) {
+          const live = (await report(r.wallet).catch(() => null))?.positions?.find((x: any) => String(x.coin).toUpperCase() === String(r.coin).toUpperCase() && x.side === r.side && (!r.venue || x.venue === r.venue));
+          if (!live) { await stop("position_closed", `<b>Keep me covered stopped</b>: the ${hx(r.coin)} ${hx(r.side)} position is closed. Nothing more is spent.`); continue; }
+          barrier = Number(live.liquidation?.price ?? live.liquidationPrice); mark = Number(live.mark) || undefined;
+        }
+        const a = await assetInfo(r.asset);
+        if (!(barrier! > 0)) barrier = a.price * Number(r.strike) / Number(r.spot);
+        const m2: any = await openPolicy(r.owner, { asset: r.asset, hours: r.hours, barrier, mark, position: r.wallet ? { wallet: r.wallet, coin: r.coin, side: r.side, venue: r.venue } : undefined });
+        const got = await chain.renewBuy(r.owner, m2.pda, r.amount);
+        await q(`insert into trades (pda, wallet, action, amount, shares, tx) values ($1,$2,'buyYes',$3,$4,$5) on conflict do nothing`, [m2.pda, r.owner, r.amount, got.yes, got.pullSig]);
+        await q(`update cover_renewals set pda = $2, times_left = times_left - 1, renewals = renewals + 1, last_tx = $3, active = times_left - 1 > 0, note = null, updated_at = now() where id = $1`, [r.id, m2.pda, got.sendSig]);
+        await alertOwner(r.owner, "cover", `<b>Cover renewed</b> on ${hx(r.symbol)}: ${r.amount.toFixed(2)} mUSDC bought ${got.yes.toFixed(2)} YES that pays if ${hx(r.symbol)} touches ${px(Number(m2.strike ?? barrier))} in the next ${r.hours} h. ${r.times_left - 1 > 0 ? `${r.times_left - 1} renewal${r.times_left - 1 > 1 ? "s" : ""} left.` : "That was the last one in the budget."}`).catch(() => {});
+        console.log("keep renewed", r.id, m2.pda, got.yes);
+      } catch (e: any) {
+        console.error("keep", r.id, String(e?.message ?? e).slice(0, 200));
+        if (/insufficient|0x1\b|owner does not match|delegate/i.test(String(e?.message))) await stop("failed", `<b>Keep me covered stopped</b> on ${hx(r.symbol)}: the renewal could not be paid from the wallet.`);
+      }
+    }
+  } finally { keeping = false; }
+}
+setInterval(() => keepTick().catch(e => console.error("keep", e?.message)), 5 * 60e3);
+
 /* live example wallets (positions open right now), refreshed every 8 minutes so no visitor waits for the scan */
 let EXAMPLES: any = null;
 async function examplesScan() {
@@ -2924,10 +3000,25 @@ async function alertOwner(owner: string, kind: string, html: string, address?: s
       .catch(e => console.error("tg acct", e?.message));
   }
 }
-/** Buttons that act straight from an alert: only for the owner's own Pacifica position, and only with a guard key on file. */
+/** Buttons under an alert, so the trader can act on the risk where they read it:
+    - their own Pacifica or Hyperliquid position with a guard key on file: make it safe or close it, right from Telegram;
+    - the same without a key: "Add $X margin" opens Halley with that amount ready, signed by their own wallet;
+    - Phoenix and Jupiter (read-only here): straight to the venue to add margin. */
 async function actButtons(owner: string, address: string, p?: any) {
-  if (!p || p.venue !== "pacifica" || owner !== address || !pac.automation || !(await agentOf(owner).catch(() => null))) return undefined;
-  return [{ text: `Make ${p.coin} safe`, callback_data: `g:${p.coin}:safe` }, { text: `Close ${p.coin}`, callback_data: `g:${p.coin}:close` }];
+  if (!p?.coin) return undefined;
+  const add = p.plan && !p.plan.safe && Number(p.plan.addCollateralUsd) > 0 && p.marginType === "isolated" ? Math.ceil(Number(p.plan.addCollateralUsd)) : null;
+  if (p.venue === "pacifica" && owner === address && pac.automation && (await agentOf(owner).catch(() => null)))
+    return [{ text: `Make ${p.coin} safe`, callback_data: `g:${p.coin}:safe` }, { text: `Close ${p.coin}`, callback_data: `g:${p.coin}:close` }];
+  if (p.venue === "hyperliquid" && hl.automation) {
+    const ag = await hlAgentOf(owner).catch(() => null);
+    if (ag && String(ag.account ?? "").toLowerCase() === address.toLowerCase())
+      return [{ text: `Make ${p.coin} safe`, callback_data: `h:${p.coin}:safe` }, { text: `Close ${p.coin}`, callback_data: `h:${p.coin}:close` }];
+  }
+  if ((p.venue === "pacifica" || p.venue === "hyperliquid") && add)
+    return [{ text: `Add $${add} margin`, url: `${SITE()}/app?w=${encodeURIComponent(address)}&act=margin&s=${encodeURIComponent(p.coin)}#positions` }];
+  if (p.venue === "phoenix" && p.plan && !p.plan.safe) return [{ text: add ? `Add $${add} margin on Phoenix` : "Open Phoenix", url: "https://www.phoenix.trade/" }];
+  if (p.venue === "jupiter" && p.plan && !p.plan.safe) return [{ text: add ? `Add $${add} collateral on Jupiter` : "Open Jupiter Perps", url: "https://jup.ag/perps" }];
+  return undefined;
 }
 /** A button pressed under an alert: the Telegram user must be linked to the account that owns the position. */
 async function onCallback(cq: any) {
@@ -2939,6 +3030,22 @@ async function onCallback(cq: any) {
     if (!acc) throw new HttpError(403, "not_linked");
     const w = acc.address, symbol = cleanSym(sym);
     if (kind === "g" && act === "safe") text = "Halley " + await guardApply(w, symbol, "telegram");
+    else if (kind === "h") {
+      // Hyperliquid: the guard key acts for the EVM account it was approved for
+      const ag = await hlAgentOf(w);
+      if (!ag) throw new Error("no_agent");
+      const { a, mk, positions } = await hlPositions(ag.account), pos = positions.find((x: any) => x.coin === symbol), m = mk[symbol];
+      if (!pos || !m) throw new HttpError(404, "no_position");
+      if (act === "close") {
+        await hl.act(ag.sealed, hl.orderAction(m, { isBuy: pos.side === "short", sz: hl.roundSz(pos.qty, m.szDecimals), px: m.mark, reduceOnly: true, slip: 0.03 }), ag.account);
+        await q(`insert into venue_actions (wallet, venue, action, symbol, amount, meta) values ($1,'hyperliquid','close',$2,$3,$4)`, [w, symbol, pos.qty, JSON.stringify({ via: "telegram" })]);
+        text = `Closed ${symbol}`;
+      } else {
+        const done = await hlGuardApply(w, ag, pos, m, a.available);
+        text = done ? "Halley " + done : "Nothing to do now: the position is under the limit";
+      }
+      cache.delete("pos:" + ag.account.toLowerCase());
+    }
     else if (kind === "g" && act === "close") {
       const [c] = await q(`select * from carries where wallet = $1 and symbol = $2 and status = 'open'`, [w, symbol]);
       if (c) { await runAgent(w, await carryCloseSteps(c)); await carryFinish(c, "closed_by_user"); text = `Closed both legs of the ${symbol} carry`; }
@@ -3246,6 +3353,8 @@ const GUARD_PLAN = [
   { sym: "BONK", dist: 0.20, hours: 168 }, { sym: "WIF", dist: 0.20, hours: 168 }, { sym: "JTO", dist: 0.20, hours: 168 },
   { sym: "POPCAT", dist: 0.25, hours: 168 }, { sym: "TRUMP", dist: 0.20, hours: 168 }, { sym: "PENGU", dist: 0.25, hours: 168 },
 ];
+let PYTH_PROBE: Record<string, string> | null = null;
+setTimeout(() => guard.probeHermes().then((r: any) => { PYTH_PROBE = r; if (r) console.log("pyth probe", JSON.stringify(r)); }).catch(() => {}), 15e3);
 let guardListing = false;
 const GUARD_RESERVE = Number(process.env.GUARD_RESERVE ?? 150);   // mUSDC the program's reserve keeps for paying at the touch
 async function guardList() {
@@ -3270,7 +3379,7 @@ async function guardList() {
     const open = await q(`select symbol, days from markets where program = 'halley-guard' and settled_at is null and end_at > now() + interval '2 hours'`);
     for (const g of GUARD_PLAN) {
       if (open.some((r: any) => r.symbol === g.sym && Math.abs(Number(r.days) * 24 - g.hours) < 1)) continue;
-      if (guard.pulled(g.sym) && !guard.pullReady()) continue;   // long tail waits for the Pyth API key
+      if (guard.pulled(g.sym) && (!guard.pullReady() || PYTH_PROBE?.[g.sym] && PYTH_PROBE[g.sym] !== "ok")) continue;   // long tail: needs the Pyth key and a plan that covers the feed
       const px = await guard.freshPrice(g.sym).catch((e: any) => { console.error("guard price", g.sym, String(e?.message ?? e).slice(0, 160)); return null; });
       if (!px || Date.now() / 1000 - px.publishTime > guard.maxAge(g.sym) - 30) continue;
       const a = await assetInfo("c:" + g.sym);

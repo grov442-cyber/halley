@@ -245,6 +245,14 @@ the program has a touch on record, a YES holder sees **Get paid now** and sells 
 program, next to the memo; `/api/commits/<id>` returns the lines, their SHA-256 and the recomputed root. `/api/guard`
 reports whether the program on chain is byte for byte the CI release.
 
+**Rescue loop.** A risk alert in Telegram carries the action for the position it is about: with a guard key on file,
+"Make SOL safe" adds the margin (or cuts to the safe size) on Pacifica or Hyperliquid right from the chat; without a key,
+"Add $X margin" opens Halley with that amount ready, signed by the trader's own wallet; on Phoenix and Jupiter (read
+here, not traded) it links to the venue. **Keep me covered** renews a policy at each close at the position's liquidation
+price then: one SPL approve gives Halley a budget of the trader's mUSDC and nothing else; at each renewal Halley pulls one
+premium as delegate, buys YES on the new market and sends all of it to the trader, three transactions on chain. It stops
+when the position closes, the budget is spent or the approve is revoked.
+
 **For judges: https://halley.live/judge** puts every claim next to the place to check it: the program and its build
 hash, the Pyth prices it reads, its markets, the sealed forecasts, live accuracy and the recalibration chosen out of
 sample, Phoenix liquidations and the autopsy of each (the odds Halley had sealed before it).

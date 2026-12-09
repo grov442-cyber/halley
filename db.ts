@@ -223,4 +223,27 @@ export async function migrate() {
     result jsonb
   )`);
   await q(`create index if not exists carries_open on carries (status, wallet)`);
+  // keep me covered: renew a policy at its close from a budget the owner approved (SPL delegate), until stopped
+  await q(`create table if not exists cover_renewals (
+    id bigserial primary key,
+    owner text not null,
+    pda text not null,
+    asset text not null,
+    symbol text not null,
+    hours int not null,
+    amount double precision not null,
+    times_left int not null,
+    wallet text,
+    coin text,
+    side text,
+    venue text,
+    active boolean not null default true,
+    approve_tx text,
+    last_tx text,
+    note text,
+    renewals int not null default 0,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  )`);
+  await q(`create index if not exists cover_renewals_active on cover_renewals (active, pda)`);
 }
