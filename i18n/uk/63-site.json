@@ -72,5 +72,20 @@
  "Correction off: Brier <0> on {0} unseen checks": "Поправка вимкнена: Brier <0> на {0} нових перевірках",
  "trades in 24 h · last <0>, fair {0} · <1>": "угод за 24 год · остання <0>, справедлива {0} · <1>",
  "trades in 24 h · pools already at the fair price": "угод за 24 год · пули вже на справедливій ціні",
- "wallets · <0> trades · <1> claims · {0} of ours left out": "гаманців · <0> угод · <1> виплат · {0} наших виключено"
+ "wallets · <0> trades · <1> claims · {0} of ours left out": "гаманців · <0> угод · <1> виплат · {0} наших виключено",
+ "07 · Our own Solana program": "07 · Наша програма на Solana",
+ "Outcomes no one can pick": "Результат не обирає ніхто",
+ "Halley's Anchor program lists touch markets on the pm-AMM and is their only resolver. Anyone can record a touch with a verified Pyth price; the program settles from what is on chain.": "Anchor-програма Halley відкриває ринки торкання на pm-AMM і єдина може їх закрити. Будь-хто може записати торкання перевіреною ціною Pyth, а програма закриває ринок за тим, що є в блокчейні.",
+ "08 · Paid at the touch": "08 · Виплата в момент торкання",
+ "Cover pays when the line is hit": "Страховка платить, щойно рівень зачеплено",
+ "Once a touch is on chain, the program's reserve buys your YES at 1 USDC each, right away, instead of at expiry. Swap fees refill the reserve.": "Щойно торкання записане в блокчейні, резерв програми одразу викуповує твої YES по 1 USDC, а не чекає кінця строку. Комісії зі свопів поповнюють резерв.",
+ "09 · Phoenix, live": "09 · Phoenix наживо",
+ "Liquidations on Phoenix right now": "Ліквідації на Phoenix зараз",
+ "Read from Phoenix's own feed on Solana mainnet. Paste a Phoenix wallet above and Halley prices the chance each position gets there next.": "Дані з власної стрічки Phoenix у мейннеті Solana. Встав гаманець Phoenix вище, і Halley порахує шанс, що кожна позиція туди дійде.",
+ "markets listed · <0> touches recorded from Pyth · <1>": "ринків відкрито · <0> торкань записано з Pyth · <1>",
+ "program on Explorer": "програма в Explorer",
+ "payouts · <0> mUSDC paid · reserve <1> mUSDC": "виплат · <0> mUSDC виплачено · резерв <1> mUSDC",
+ "deploying · <0>": "розгортається · <0>",
+ "SOL liquidations in 24 h · last <0> · <1>": "ліквідацій SOL за 24 год · остання <0> · <1>",
+ "SOL liquidations in 24 h": "ліквідацій SOL за 24 год"
 }

@@ -116,7 +116,7 @@
   <section id="how" data-site>
     <div class="sh"><div><h2>How it works</h2><p>Halley prices one thing: the chance a price level gets touched before a date. Your liquidation, your stop, your limit entry. Everything else is built on that number.</p></div></div>
     <div class="panel how how-4">
-      <div><div class="n num">01 · Check</div><h3>See how close you are</h3><p class="who">For anyone with an open perp</p><p>Paste a Solana or 0x address. Halley reads your positions from Jupiter Perps or Hyperliquid; nothing to connect, nothing to sign. For each one you get the chance of liquidation in 4 hours, a day and a week, and the leverage that keeps it under 5% a day.</p></div>
+      <div><div class="n num">01 · Check</div><h3>See how close you are</h3><p class="who">For anyone with an open perp</p><p>Paste a Solana or 0x address. Halley reads your positions from Phoenix, Jupiter Perps or Hyperliquid; nothing to connect, nothing to sign. For each one you get the chance of liquidation in 4 hours, a day and a week, and the leverage that keeps it under 5% a day.</p></div>
       <div><div class="n num">02 · Act</div><h3>Open it at a safe leverage</h3><p class="who">For traders on Pacifica and Hyperliquid (testnet)</p><p>Open from Halley at the highest leverage that keeps the chance of liquidation under 5%. Size by the dollars you will lose at the stop, see the chance a stop, target or limit entry is touched, and cut or add margin in one tap. On Pacifica your wallet signs every order; on Hyperliquid it authorises a key that can trade but never withdraw. Halley never holds funds.</p></div>
       <div><div class="n num">03 · Insure</div><h3>Get paid if it happens</h3><p class="who">For traders who want to stay in the trade</p><p>Buy cover on your liquidation price, sized to your margin: from the trade check, from the daily cover ladder in one click, or from a Telegram alert in one tap. Each unit pays 1 mUSDC if the price touches the level before the close. Once it is touched, Halley stops selling that cover and pulls its liquidity, so nobody buys a known winner.</p></div>
       <div><div class="n num">04 · Earn and guard</div><h3>Funding, with a guard on it</h3><p class="who">For carry traders and anyone holding leverage</p><p>Hold the side funding pays and hedge the price. A guard re-prices the liquidation every minute, adds margin or cuts both legs while the chance is small, and exits when funding turns and would cost more than the fees out. Afterwards, a court tells skill from luck on your real trades.</p></div>
@@ -140,6 +140,9 @@
       <div class="panel pf-c" id="pfLive"><div class="n num">04 · Live test</div><div class="num pf-v">—</div><h3>Misses published next to hits</h3><p class="pf-t">Live odds scored as their terms end. A correction learned from history is switched on only when it beats the raw model on checks it never saw.</p><div class="pf-l">—</div></div>
       <div class="panel pf-c" id="pfKeep"><div class="n num">05 · Fair pools</div><div class="num pf-v">—</div><h3>Pool prices kept at the model</h3><p class="pf-t">Every 5 minutes the treasury trades a stale pool back to the engine's fair price, within strict caps, so nobody can pick off cover priced on an old spot.</p><div class="pf-l">—</div></div>
       <div class="panel pf-c" id="pfOut"><div class="n num">06 · Outside our tests</div><div class="num pf-v">—</div><h3>Real wallets, ours left out</h3><p class="pf-t">Our own test wallets are published and excluded, along with the treasury and anything that signs in from a script.</p><div class="pf-l">—</div></div>
+      <div class="panel pf-c" id="pfProg"><div class="n num">07 · Our own Solana program</div><div class="num pf-v">—</div><h3>Outcomes no one can pick</h3><p class="pf-t">Halley's Anchor program lists touch markets on the pm-AMM and is their only resolver. Anyone can record a touch with a verified Pyth price; the program settles from what is on chain.</p><div class="pf-l">—</div></div>
+      <div class="panel pf-c" id="pfPay"><div class="n num">08 · Paid at the touch</div><div class="num pf-v">—</div><h3>Cover pays when the line is hit</h3><p class="pf-t">Once a touch is on chain, the program's reserve buys your YES at 1 USDC each, right away, instead of at expiry. Swap fees refill the reserve.</p><div class="pf-l">—</div></div>
+      <div class="panel pf-c" id="pfPhx"><div class="n num">09 · Phoenix, live</div><div class="num pf-v">—</div><h3>Liquidations on Phoenix right now</h3><p class="pf-t">Read from Phoenix's own feed on Solana mainnet. Paste a Phoenix wallet above and Halley prices the chance each position gets there next.</p><div class="pf-l">—</div></div>
     </div>
   </section>
 
@@ -171,7 +174,7 @@
   </section>
 
   <section id="positions" class="pos" data-view="positions">
-    <div class="sh"><div><h2>Positions</h2><p>Paste a Solana wallet (Jupiter Perps, Pacifica testnet) or a 0x address (Hyperliquid). Each open position gets the chance of liquidation in 4 hours, a day and a week, a plan, and cover you can buy.</p></div></div>
+    <div class="sh"><div><h2>Positions</h2><p>Paste a Solana wallet (Phoenix, Jupiter Perps, Pacifica testnet) or a 0x address (Hyperliquid). Each open position gets the chance of liquidation in 4 hours, a day and a week, a plan, and cover you can buy.</p></div></div>
     <form class="panel pos-in" id="posForm" autocomplete="off">
       <label class="search"><svg class="icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>
         <input id="posAddr" placeholder="Solana wallet or 0x address (Hyperliquid)" aria-label="Wallet address" spellcheck="false"></label>
@@ -189,7 +192,7 @@
       <p class="tgx-lead">Halley is also a Telegram app. Add up to five wallets and it tells you, in the chat, the moment the odds of a liquidation change. The alert carries the action: insure the position in one tap, or with the guard key on, make it safe or close it, right from the message.</p>
       <p class="tgx-who">For traders who hold leverage for hours or days and can't watch the chart, and for underwriters who sell cover where the crowd overpays.</p>
       <ul class="tgx-list">
-        <li><b>Positions</b><span>Live odds for every open position on Jupiter Perps, Hyperliquid and Pacifica, with a plan.</span></li>
+        <li><b>Positions</b><span>Live odds for every open position on Phoenix, Jupiter Perps, Hyperliquid and Pacifica, with a plan.</span></li>
         <li><b>Act</b><span>Buttons under the alert add margin, cut or close your Pacifica position and carries. The guard key cannot withdraw.</span></li>
         <li><b>Signals</b><span>You pick the horizon, the thresholds, how often to check and your quiet hours.</span></li>
         <li><b>Cover</b><span>Insure from the alert in one tap: the app opens with coin, side and venue filled in and cover sized to your margin. Or buy and sell policies with a devnet wallet on your phone.</span></li>
@@ -313,7 +316,7 @@
 
   <div class="strip" data-site>
     <div><b class="num" id="stripCov">—</b><span id="stripCovL">of 7-day ranges held on history. The target is 80%.</span></div>
-    <div><b>3 venues</b><span>Jupiter Perps read without keys; Pacifica and Hyperliquid to trade</span></div>
+    <div><b>4 venues</b><span>Phoenix and Jupiter Perps read without keys; Pacifica and Hyperliquid to trade</span></div>
     <div><b><span id="nCoins">—</span> coins + long tail</b><span>plus any Solana token with a pool over $100K</span></div>
     <div><b>1 tap</b><span>from the odds to a trade, a policy or a guard</span></div>
   </div>

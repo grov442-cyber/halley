@@ -13,6 +13,7 @@ import { initLadder } from "./ladder.ts";
 import { initLp, seedWithLoad } from "./lp.ts";
 const chain = createRequire(import.meta.url)("./chain.cjs");
 const venues = createRequire(import.meta.url)("./positions.cjs");
+const guard = createRequire(import.meta.url)("./guard.cjs");
 const pac = createRequire(import.meta.url)("./pacifica.cjs");
 const hl = createRequire(import.meta.url)("./hyperliquid.cjs");
 
@@ -1548,6 +1549,7 @@ async function settleDue() {
     const due = await q(`select * from markets where settled_at is null and end_at <= now() order by end_at limit 10`);
     for (const m of due) {
       try {
+        if (m.program === "halley-guard") { await settleProgramMarket(m); continue; }
         let price: number, yes: boolean;
         const proof: any = {};
         if (m.kind === "touch") {
@@ -1877,6 +1879,23 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
       const addr = (q.get("address") ?? "").trim();
       if (!venues.EVM.test(addr) && !venues.SOL.test(addr)) throw new HttpError(400, "bad_address");
       return send(res, 200, await cached("pos:" + (venues.EVM.test(addr) ? addr.toLowerCase() : addr), 30e3, () => positionsReport(addr)));
+    }
+    case "/api/guard": return send(res, 200, await cached("guard", 20e3, async () => {
+      const st: any = await guard.status().catch((e: any) => ({ error: String(e?.message ?? e).slice(0, 120) }));
+      if (st.deployed) {
+        st.config = await guard.config().catch(() => null);
+        st.reserveUsdc = await guard.reserve();
+        st.authority = guard.authority();
+        st.feeds = Object.fromEntries(await Promise.all(Object.keys(guard.FEEDS).map(async (s: string) => [s, await guard.readPrice(s).catch(() => null)])));
+      }
+      return st;
+    }));
+    case "/api/phoenix/liquidations": {
+      const sym = (q.get("coin") ?? "SOL").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12) || "SOL";
+      return send(res, 200, await cached("phxliq:" + sym, 60e3, async () => {
+        const list = await venues.phoenixLiquidations(sym, 3);
+        return { venue: "phoenix", network: "mainnet", coin: sym, count: list.length, liquidations: list.slice(0, 50), at: new Date().toISOString() };
+      }));
     }
     case "/api/check": return send(res, 200, await checkTrade(Object.fromEntries(q)));
     case "/api/insure": { if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await openInsurance(me, await body(req))); }
@@ -2463,7 +2482,7 @@ async function positionRound() {
     const wallets = (await venues.examples().catch(() => [])).slice(0, 30);
     let n = 0;
     for (const w of wallets) {
-      const ps = await venues.positionsOf(w.address).then((r: any) => r.positions.filter((p: any) => p.venue === "jupiter")).catch(() => []);
+      const ps = await venues.positionsOf(w.address).then((r: any) => r.positions.filter((p: any) => p.venue === "jupiter" || p.venue === "phoenix")).catch(() => []);
       for (const p of ps) {
         const spot = Number(p.mark), level = Number(p.liquidationPrice), sym = String(p.coin).toUpperCase();
         if (!(spot > 0 && level > 0) || !["SOL", "BTC", "ETH"].includes(sym)) continue;
@@ -2992,7 +3011,7 @@ async function touchWatch() {
   if (!pool || touchBusy) return;
   touchBusy = true;
   try {
-    const rows = await q(`select * from markets where kind = 'touch' and settled_at is null and touched_at is null and end_at > now()`);
+    const rows = await q(`select * from markets where kind = 'touch' and program is null and settled_at is null and touched_at is null and end_at > now()`);
     for (const m of rows) {
       try {
         const hit = (x: number) => m.dir === "below" ? x <= m.strike : x >= m.strike;
@@ -3014,6 +3033,107 @@ async function touchWatch() {
     }
   } finally { touchBusy = false; }
 }
+/* ---------------- on-chain guard markets: listed, touched and settled by Halley's own Solana program from Pyth ----------------
+   The program's PDA is the pm-AMM market authority, so neither Halley's key nor anyone else can pick the outcome:
+   the keeper (or anyone) records a touch with a fully verified Pyth price, and resolve() follows what is on chain. */
+const GUARD_PLAN = [
+  { sym: "SOL", dist: 0.07, hours: 24 }, { sym: "SOL", dist: 0.12, hours: 168 },
+  { sym: "BTC", dist: 0.05, hours: 24 }, { sym: "BTC", dist: 0.10, hours: 168 },
+];
+let guardListing = false;
+async function guardList() {
+  if (!pool || guardListing) return;
+  guardListing = true;
+  try {
+    const cfg = await guard.config().catch(() => null);
+    if (!cfg || cfg.paused) return;
+    // markets listed while the maker had no mUSDC get their liquidity as soon as the stock is back
+    const unseeded = await q(`select id, pda from markets where program = 'halley-guard' and settled_at is null and coalesce(liquidity_usdc, 0) = 0 and end_at > now() + interval '2 hours'`);
+    for (const m of unseeded) {
+      const b = await chain.builderStatus().catch(() => null);
+      if (!b || b.usdc < MARKET_LIQUIDITY) { chain.topUpBuilder().catch(() => {}); break; }
+      try { const dep = await chain.depositLiquidity(m.pda, MARKET_LIQUIDITY); await q(`update markets set liquidity_usdc = $2 where id = $1`, [m.id, MARKET_LIQUIDITY]); console.log("guard seeded", m.pda, dep); }
+      catch (e) { console.error("guard seed", (e as Error)?.message); break; }
+    }
+    const open = await q(`select symbol, days from markets where program = 'halley-guard' and settled_at is null and end_at > now() + interval '2 hours'`);
+    for (const g of GUARD_PLAN) {
+      if (open.some((r: any) => r.symbol === g.sym && Math.abs(Number(r.days) * 24 - g.hours) < 1)) continue;
+      const px = await guard.readPrice(g.sym);
+      if (!px || Date.now() / 1000 - px.publishTime > 90) continue;
+      const a = await assetInfo("c:" + g.sym);
+      const line = Number((px.price * (1 - g.dist)).toPrecision(5));
+      const fair = await touchSafe({ ...a, price: px.price }, line, g.hours);
+      if (fair == null) continue;
+      const end = new Date(Date.now() + g.hours * 3600e3);
+      const question = touchQuestion(g.sym, line, end);
+      const r = await guard.createTouchMarket({ sym: g.sym, line, dir: "below", endTs: Math.floor(+end / 1000), odds: Math.max(0.01, Math.min(0.99, fair)), name: question });
+      let dep = "";
+      try { dep = await chain.depositLiquidity(r.pda, MARKET_LIQUIDITY); } catch (e) { console.error("guard seed", (e as Error)?.message); }
+      await q(`insert into markets (market_id, pda, mint, symbol, question, dir, strike, spot, days, fair, seed_bps, source, coverage80, liquidity_usdc, creator, tx, end_at, kind, program, position)
+        values ($1,$2,$3,$4,$5,'below',$6,$7,$8,$9,$10,'pyth',null,$11,$12,$13,$14,'touch','halley-guard',$15)`,
+        [r.marketId, r.pda, a.key, g.sym, question, line, px.price, g.hours / 24, fair, Math.round(fair * 1e4), dep ? MARKET_LIQUIDITY : 0, guard.authority(), r.tx, end,
+         JSON.stringify({ program: guard.programId()?.toBase58(), touchAccount: r.touch, pyth: px.account, seed: dep || null })]);
+      console.log("guard listed", g.sym, line, g.hours, r.pda);
+    }
+  } catch (e) { console.error("guard list", String((e as Error)?.message ?? e).slice(0, 300)); }
+  finally { guardListing = false; }
+}
+let guardWatching = false;
+async function guardWatch() {
+  if (!pool || guardWatching) return;
+  guardWatching = true;
+  try {
+    const rows = await q(`select * from markets where program = 'halley-guard' and touched_at is null and settled_at is null and end_at > now()`);
+    const prices: Record<string, any> = {};
+    for (const m of rows) {
+      const px = prices[m.symbol] ??= await guard.readPrice(m.symbol).catch(() => null);
+      if (!px || !(m.dir === "below" ? px.price <= Number(m.strike) : px.price >= Number(m.strike))) continue;
+      try {
+        const tx = await guard.recordTouch(m.pda, m.symbol);
+        await q(`update markets set touched_at = now(), touch_price = $2, program_touch_tx = $3 where pda = $1 and touched_at is null`, [m.pda, px.price, tx]);
+        console.log("guard touch", m.pda, px.price, tx);
+        try { const c = await chain.closeMarket(m.pda); await q(`update markets set close_note = $2 where pda = $1`, [m.pda, c.tx ? `${c.note} ${c.tx}` : c.note]); } catch {}
+      } catch (e) { console.error("guard touch", m.pda, String((e as Error)?.message ?? e).slice(0, 200)); }
+    }
+  } finally { guardWatching = false; }
+}
+async function settleProgramMarket(m: any) {
+  const t = await guard.touch(m.pda);
+  if (!t) throw new Error("no touch account");
+  if (t.outcome === "open") {
+    const cfg = await guard.config();
+    const now = Date.now() / 1000;
+    if (!(t.touched ? now >= t.endTs : now >= t.endTs + (cfg?.graceSecs ?? 600))) return;   // the program would refuse; try again next minute
+    await guard.resolve(m.pda);
+  }
+  const after = await guard.touch(m.pda);
+  if (after.outcome === "open") return;
+  const yes = after.outcome === "yes";
+  await q(`update markets set settled_at = now(), settle_price = $2, outcome = $3, settle_tx = $4, settle_error = null, settle_proof = $5 where pda = $1`,
+    [m.pda, yes ? after.touchAt : null, yes ? "yes" : "no", m.program_touch_tx ?? null,
+     JSON.stringify({ by: "halley-guard program", touch: after, from: "Pyth PriceUpdateV2 (fully verified)" })]);
+  alertSettled(m, yes, yes ? after.touchAt : Number(m.spot)).catch(() => {});
+}
+setInterval(() => guardWatch().catch(e => console.error("guard watch", e?.message)), 10e3);
+setInterval(() => guardList().catch(e => console.error("guard list", e?.message)), 15 * 60e3);
+setTimeout(() => guardList().catch(() => {}), 150e3);
+
+/* Halley guard program: deploy or upgrade from the public CI build when it changes, then set it up once */
+async function programTick() {
+  try {
+    const r: any = await guard.deploy();
+    if (r.note !== "up_to_date") console.log("guard deploy", JSON.stringify(r));
+    if (r.note === "no_build") setTimeout(() => programTick(), 120e3);
+    const st: any = await guard.status();
+    if (st.deployed && !(await guard.config())) {
+      console.log("guard setup", JSON.stringify(await guard.setup()));
+      setTimeout(() => guardList().catch(e => console.error("guard list", e?.message)), 10e3);
+    }
+  } catch (e: any) { console.error("guard", String(e?.message ?? e).slice(0, 300), JSON.stringify(e?.logs ?? e?.transactionLogs ?? []).slice(-1500)); }
+}
+process.on("unhandledRejection", (e: any) => console.error("unhandled", String(e?.message ?? e).slice(0, 300)));
+setTimeout(() => programTick(), 60e3);
+setInterval(() => programTick(), 30 * 60e3);
 setInterval(() => touchWatch().catch(e => console.error("touch", e?.message)), 60e3);
 setInterval(() => settleDue().catch(e => console.error("settle", e?.message)), 60e3);
 setInterval(() => acctWatchTick().catch(e => console.error("acct watch", e?.message)), 60e3);

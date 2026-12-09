@@ -32,7 +32,7 @@ const fmtUsd = v => v >= 1e9 ? '$' + (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? '$'
 const pct = (p, d = 1) => (p * 100).toFixed(d) + '%';
 const dayName = d => new Date(Date.now() + d * 864e5).toLocaleDateString(LOC, { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '');
 const short = a => a.slice(0, 4) + '…' + a.slice(-4);
-const VENUE = { jupiter: 'Jupiter Perps', hyperliquid: 'Hyperliquid', pacifica: 'Pacifica testnet' };
+const VENUE = { jupiter: 'Jupiter Perps', phoenix: 'Phoenix', hyperliquid: 'Hyperliquid', pacifica: 'Pacifica testnet' };
 const venueName = v => VENUE[v] ?? v;
 const el = (tag, attrs, parent) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); if (parent) parent.appendChild(n); return n; };
 const COLORS = ['#3A3A40', '#3F5F4F', '#7A5A2E', '#6B4A3A', '#3E4A63', '#5A4466', '#2F5560'];
@@ -982,7 +982,7 @@ async function pacAct(i, act, btn) {
 (async () => {
   try {
     const { wallets } = await api('/api/positions/examples');
-    $('#posEx').innerHTML = wallets.length ? 'Try a live wallet, this week\'s top Jupiter traders: ' + wallets.map(w => `<button type="button" class="lnk num" data-a="${esc(w.address)}">${esc(short(w.address))} · ${esc(w.coin)}</button>`).join(' ') : '';
+    $('#posEx').innerHTML = wallets.length ? 'Try a live wallet, active Phoenix and top Jupiter traders right now: ' + wallets.map(w => `<button type="button" class="lnk num" data-a="${esc(w.address)}">${esc(short(w.address))} · ${esc(w.coin)}</button>`).join(' ') : '';
     $('#posEx').querySelectorAll('[data-a]').forEach(x => x.addEventListener('click', () => loadPositions(x.dataset.a)));
   } catch { $('#posEx').textContent = ''; }
   const w = params.get('w'); if (w) loadPositions(w);
@@ -1493,6 +1493,18 @@ function renderProfile() {
     if (k) {
       const d1 = kl.filter(x => Date.now() - new Date(x.at) < 864e5).length, last = kl[0];
       set('pfKeep', n(d1), (last ? `trades in 24 h · last <b>${pc(last.from_price)} → ${pc(last.to_price)}</b>, fair ${pc(last.fair)} · <a href="https://solscan.io/tx/${esc(last.tx)}?cluster=devnet" target="_blank" rel="noopener">tx</a>` : 'trades in 24 h · pools already at the fair price'));
+    }
+    const [g, ph] = await Promise.all([api('/api/guard').catch(() => null), api('/api/phoenix/liquidations?coin=SOL').catch(() => null)]);
+    if (g?.programId) {
+      const ex = `<a href="https://explorer.solana.com/address/${esc(g.programId)}?cluster=devnet" target="_blank" rel="noopener">program on Explorer</a>`;
+      if (g.deployed && g.config) {
+        set('pfProg', n(g.config.markets), `markets listed · <b>${n(g.config.touches)}</b> touches recorded from Pyth · ${ex}`);
+        set('pfPay', n(g.config.payouts), `payouts · <b>${mu(g.config.paidOut)}</b> mUSDC paid · reserve <b>${mu(g.reserveUsdc ?? 0)}</b> mUSDC`);
+      } else set('pfProg', '—', `deploying · ${ex}`);
+    }
+    if (ph?.liquidations) {
+      const d1 = ph.liquidations.filter(x => Date.now() - new Date(x.time) < 864e5), last = ph.liquidations[0];
+      set('pfPhx', n(d1.length), last ? `SOL liquidations in 24 h · last <b>$${Number(last.price).toFixed(2)}</b> · <a href="https://solscan.io/tx/${esc(last.sig)}" target="_blank" rel="noopener">tx</a>` : 'SOL liquidations in 24 h');
     }
     const o = r?.outside;
     if (o) set('pfOut', n(o.wallets), `wallets · <b>${n(o.trades)}</b> trades · <b>${n(o.claims)}</b> claims · ${n(o.ourWallets)} of ours left out`);

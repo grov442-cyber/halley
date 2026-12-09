@@ -125,6 +125,7 @@ async function readMarkets(pdas) {
       endTs: m.endTs.toNumber(), liquidity: (s.x + s.y) / 1e6, authority: m.authority.toBase58() };
   });
 }
+async function depositLiquidity(pda, usdc) { return signer().send.depositLiquidity(pk(pda), usdc); }
 async function resolveMarket(pda, side) { return signer().send.resolveMarket(pk(pda), side); }
 
 /** Unsigned trade transaction for the user's own wallet (the user pays the fee and signs). */
@@ -357,5 +358,5 @@ async function wallet(user, pdas = []) {
   return { address: user, sol: lamports / LAMPORTS_PER_SOL, usdc, positions };
 }
 
-module.exports = { thinMarket, exitClock, keeperNudge, treasuryUsdc, memo, closeMarket, reclaimMarket, grantUsdc, buildPacificaFund, PAC_USDC: PAC_USDC.toBase58(), PROGRAM_ID: PROGRAM_ID.toBase58(), USDC_MINT: USDC_MINT.toBase58(), builderStatus, topUpBuilder, faucet, treasury, buildPayment,
+module.exports = { depositLiquidity, keypair, connection, thinMarket, exitClock, keeperNudge, treasuryUsdc, memo, closeMarket, reclaimMarket, grantUsdc, buildPacificaFund, PAC_USDC: PAC_USDC.toBase58(), PROGRAM_ID: PROGRAM_ID.toBase58(), USDC_MINT: USDC_MINT.toBase58(), builderStatus, topUpBuilder, faucet, treasury, buildPayment,
   createMarket, readMarkets, resolveMarket, buildTrade, submit, messageOf, wallet };

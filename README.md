@@ -4,8 +4,8 @@
 
 Live: **https://halley.live** · Telegram: **[@HalleyLive_bot](https://t.me/HalleyLive_bot)** · Solana devnet, test funds only.
 
-Halley is a risk layer for perp traders on Solana. Paste a wallet and Halley reads its open positions (Jupiter Perps,
-Pacifica, Hyperliquid), gives each one the chance its liquidation price is touched in the next 4 hours, day and week,
+Halley is a risk layer for perp traders on Solana. Paste a wallet and Halley reads its open positions (Phoenix,
+Jupiter Perps, Pacifica, Hyperliquid), gives each one the chance its liquidation price is touched in the next 4 hours, day and week,
 and says what leverage would keep that chance under 5% a day. Then it acts on that number: it opens trades on Pacifica
 at a safe leverage, sized by the dollars at the stop; insures the liquidation in one tap as a market on Solana; earns
 funding with a hedged carry whose perp leg a guard keeps away from liquidation; and judges, after the fact, whether
@@ -188,6 +188,36 @@ credited "Data by CoinGecko" where shown.
 - **Blinks** (Solana Actions): every policy and market is a Blink, so cover can be bought or sold from X, Telegram
   or Discord.
 
+## Halley's own Solana program (Anchor, devnet)
+
+Program **`83UACmXh9BSawuPBUgLKaEngLRPTFrKPbihoxAathw6N`** on devnet, source in [`programs/halley`](programs/halley),
+built and tested in GitHub Actions ([`ci/program.sh`](ci/program.sh)); the release `program-latest` carries the
+binary and its sha256, and the server deploys exactly that binary (it checks the program id inside it and the hash on
+chain). Live state: `https://halley.live/api/guard`.
+
+What it does, and why it exists: a cover market used to be resolved by Halley's key. Now the **guard markets** (SOL and
+BTC, 1 day and 1 week) are listed, touched and resolved by the program from **Pyth** prices, with no key deciding:
+
+- `create_touch_market`: lists the market on pm-AMM by CPI. The market's authority and resolver is the program's own
+  PDA, so only program logic can resolve it. Refuses a line the price is at or through (it must be 0.1% away or more).
+- `record_touch`: **anyone** can call it with a Pyth `PriceUpdateV2` account. The program checks the account owner
+  (the Pyth receiver), the feed id, full verification, the age and the confidence band, then records the touch once,
+  with the price and time, if the price is at or through the line inside the market's window.
+- `resolve`: anyone, after the close. YES if a touch is on record, NO only after a grace period with none (so a late
+  touch can still be recorded). The program signs pm-AMM's `resolve_market` itself.
+- `pay_at_touch`: once a touch is recorded, a holder can sell YES to the program's reserve at 1 mUSDC each right away,
+  without waiting for the close; the reserve then claims those YES at expiry (`vault_claim`). Overpaying the reserve
+  is refused.
+- `seal_odds`: writes the Merkle root of each batch of forecasts into a numbered account, in order, before the outcome.
+- `upsert_feed`, `set_config`: per-feed limits (max age, max confidence) and a pause switch.
+
+Tests: 25 rule tests on the host (price parsing, staleness, confidence, crossing, settlement and grace) and 16
+end-to-end tests in LiteSVM against the real pm-AMM and Metaplex binaries dumped from devnet: listing, refusals
+(fake price account, stale or partial price, wide confidence, a line already crossed, wrong keeper, paused), touches from
+anyone and none outside the window, YES and NO resolution, pay at the touch and claim at expiry, the reserve cap, sealed odds in order.
+Devnet now deploys only SBPF v3 programs (SIMD-0500), so CI tests the SBPF v0 build of the source in LiteSVM 0.6 and
+releases the SBPF v3 build of the same source. Rule logic adapted from Strike (MIT), see THIRD_PARTY_NOTICES.
+
 ## How Halley earns
 
 Two sources, both on Solana, both live on devnet and shown on the site with numbers from Halley's records:
@@ -218,9 +248,14 @@ use the moved level, and a policy covers the level the fees will have reached by
 
 ## Venues
 
-Positions are read from public venue APIs: Jupiter Perps (`perps-api.jup.ag`, positions and the weekly top traders
+Positions are read from public venue APIs: **Phoenix** (`perp-api.phoenix.trade`, mainnet, no key: trader state,
+open positions and their liquidation price from Phoenix's own margin model, market specs, marks and the fills that
+were liquidations), Jupiter Perps (`perps-api.jup.ag`, positions and the weekly top traders
 used as live examples), Pacifica testnet (`test-api.pacifica.fi`, positions, marks, funding, account) and Hyperliquid
-(`api.hyperliquid.xyz/info`, clearinghouse state and mids; trading on `api.hyperliquid-testnet.xyz`). A Solana wallet is read on Jupiter and Pacifica at once.
+(`api.hyperliquid.xyz/info`, clearinghouse state and mids; trading on `api.hyperliquid-testnet.xyz`). A Solana wallet is read on Phoenix, Jupiter and Pacifica at once. Where Phoenix gives no
+liquidation price, Halley computes it from the venue's maintenance tiers; on live positions the two agree within 0.05%.
+The live examples on the home page include active Phoenix traders, and the proof page shows Phoenix liquidations as
+they happen (`/api/phoenix/liquidations`).
 
 ## Act on Pacifica (testnet)
 
@@ -385,8 +420,8 @@ cover, close on touch and the pre-close freeze, the daily cover ladder, cover ca
 insure from Telegram alerts, underwriter pools with a premium load, recalibration scored on unseen checks, forecasts
 pre-registered in Solana memos, the forward test on real Jupiter positions, the keeper, the exit clock, stats without
 our own wallets, the account with alerts, the Telegram bot and mini app, the court, the two public tests of accuracy, and the
-Ukrainian version of the site, the account and the mini app. Not
-built during the hackathon: the closed risk engine.
+Ukrainian version of the site, the account and the mini app, Halley's own Anchor program with its tests and CI, the guard markets resolved from Pyth by
+that program, and Phoenix positions and liquidations. Not built during the hackathon: the closed risk engine.
 
 ## Run
 
