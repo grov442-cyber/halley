@@ -1321,6 +1321,7 @@ function publicMarket(r: any, s?: any) {
     spot: r.spot, days: r.days, fair: r.fair, seedBps: r.seed_bps, source: r.source, coverage80: r.coverage80, liquidity: r.liquidity_usdc,
     creator: r.creator, tx: r.tx, createdAt: r.created_at, endAt: r.end_at, settledAt: r.settled_at, settlePrice: r.settle_price, settleProof: r.settle_proof ?? null, settleTx: r.settle_tx ?? null, outcome: r.outcome,
     crowd: s && !s.resolved ? s.price : null, poolLiquidity: s?.liquidity ?? null, resolvedOnChain: s?.resolved ?? null,
+    program: r.program ? { name: r.program, id: guard.programId()?.toBase58() ?? null, touchAccount: (() => { try { return guard.touchPda(r.pda); } catch { return null; } })(), touchTx: r.program_touch_tx ?? null } : null,
     trades: r.trades != null ? Number(r.trades) : undefined, kind: r.kind ?? "close", position: r.position ?? null,
     touchedAt: r.touched_at ?? null, touchPrice: r.touch_price ?? null, closeNote: r.close_note ?? null };
 }
