@@ -220,7 +220,8 @@ anyone and none outside the window, YES and NO resolution, pay at the touch and 
 and the rights: only the admin changes the config, registers feeds or withdraws the reserve, only the keeper lists and
 seals, a new keeper replaces the old one, an inactive feed lists nothing, a touch counts at Pyth's publish time.
 Devnet now deploys only SBPF v3 programs (SIMD-0500), so CI tests the SBPF v0 build of the source in LiteSVM 0.6 and
-releases the SBPF v3 build of the same source. Rule logic adapted from Strike (MIT), see THIRD_PARTY_NOTICES.
+releases the SBPF v3 build of the same source. The Anchor IDL (10 instructions, accounts, events, errors) is built
+by the same job and kept in `idl/halley.json` for clients. Rule logic adapted from Strike (MIT), see THIRD_PARTY_NOTICES.
 
 On the site: program markets carry a "program" badge with links to the program, the market and its Touch record. Once
 the program has a touch on record, a YES holder sees **Get paid now** and sells YES to the reserve in one signature
