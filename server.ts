@@ -1906,7 +1906,9 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
         st.config = await guard.config().catch(() => null);
         st.reserveUsdc = await guard.reserve();
         st.authority = guard.authority();
-        st.feeds = Object.fromEntries(await Promise.all(Object.keys(guard.FEEDS).map(async (s: string) => [s, await guard.readPrice(s).catch(() => null)])));
+        // long-tail feeds are shown once Halley keeps them fresh (a stale devnet price would only confuse)
+        st.feeds = Object.fromEntries((await Promise.all(Object.keys(guard.FEEDS).map(async (s: string) => [s, await guard.readPrice(s).catch(() => null)])))
+          .filter(([s, p]: any) => !guard.pulled(s) || (p && Date.now() / 1000 - p.publishTime < 86400)));
       }
       return st;
     }));
@@ -3170,6 +3172,9 @@ const GUARD_PLAN = [
   // Solana ecosystem tokens: one week, a wider line (they move more)
   { sym: "JUP", dist: 0.18, hours: 168 }, { sym: "PYTH", dist: 0.18, hours: 168 },
   { sym: "RAY", dist: 0.18, hours: 168 }, { sym: "DOGE", dist: 0.15, hours: 168 },
+  // long tail: Halley posts the Pyth update itself before listing and when the line is crossed
+  { sym: "BONK", dist: 0.20, hours: 168 }, { sym: "WIF", dist: 0.20, hours: 168 }, { sym: "JTO", dist: 0.20, hours: 168 },
+  { sym: "POPCAT", dist: 0.25, hours: 168 }, { sym: "TRUMP", dist: 0.20, hours: 168 }, { sym: "PENGU", dist: 0.25, hours: 168 },
 ];
 let guardListing = false;
 const GUARD_RESERVE = Number(process.env.GUARD_RESERVE ?? 150);   // mUSDC the program's reserve keeps for paying at the touch
@@ -3195,7 +3200,8 @@ async function guardList() {
     const open = await q(`select symbol, days from markets where program = 'halley-guard' and settled_at is null and end_at > now() + interval '2 hours'`);
     for (const g of GUARD_PLAN) {
       if (open.some((r: any) => r.symbol === g.sym && Math.abs(Number(r.days) * 24 - g.hours) < 1)) continue;
-      const px = await guard.readPrice(g.sym);
+      if (guard.pulled(g.sym) && !guard.pullReady()) continue;   // long tail waits for the Pyth API key
+      const px = await guard.freshPrice(g.sym).catch((e: any) => { console.error("guard price", g.sym, String(e?.message ?? e).slice(0, 160)); return null; });
       if (!px || Date.now() / 1000 - px.publishTime > guard.maxAge(g.sym) - 30) continue;
       const a = await assetInfo("c:" + g.sym);
       const line = Number((px.price * (1 - g.dist)).toPrecision(5));
@@ -3223,9 +3229,15 @@ async function guardWatch() {
     const rows = await q(`select * from markets where program = 'halley-guard' and touched_at is null and settled_at is null and end_at > now()`);
     const prices: Record<string, any> = {};
     for (const m of rows) {
-      const px = prices[m.symbol] ??= await guard.readPrice(m.symbol).catch(() => null);
-      if (!px || !(m.dir === "below" ? px.price <= Number(m.strike) : px.price >= Number(m.strike))) continue;
+      const crossed = (p: number) => m.dir === "below" ? p <= Number(m.strike) : p >= Number(m.strike);
+      // long tail: watch Pyth off chain (free), post the signed update on chain only once the line is crossed
+      const px = prices[m.symbol] ??= guard.pulled(m.symbol) ? await guard.hermes(m.symbol).catch(() => null) : await guard.readPrice(m.symbol).catch(() => null);
+      if (!px || !crossed(px.price)) continue;
       try {
+        if (guard.pulled(m.symbol)) {
+          const onchain = await guard.readPrice(m.symbol).catch(() => null);
+          if (!onchain || !crossed(onchain.price) || onchain.publishTime < Date.parse(m.created_at ?? 0) / 1000) await guard.pushUpdate(m.symbol);
+        }
         const tx = await guard.recordTouch(m.pda, m.symbol);
         await q(`update markets set touched_at = now(), touch_price = $2, program_touch_tx = $3 where pda = $1 and touched_at is null`, [m.pda, px.price, tx]);
         console.log("guard touch", m.pda, px.price, tx);

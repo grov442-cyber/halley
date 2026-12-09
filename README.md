@@ -223,6 +223,13 @@ Devnet now deploys only SBPF v3 programs (SIMD-0500), so CI tests the SBPF v0 bu
 releases the SBPF v3 build of the same source. The Anchor IDL (10 instructions, accounts, events, errors) is built
 by the same job and kept in `idl/halley.json` for clients. Rule logic adapted from Strike (MIT), see THIRD_PARTY_NOTICES.
 
+Feeds: SOL, BTC and ETH, plus Solana ecosystem tokens JUP, PYTH, RAY and DOGE, whose Pyth push feeds stay fresh on
+devnet. New feeds are registered on the fly (`upsert_feed`), no redeploy. For the long tail (BONK, WIF, JTO, POPCAT,
+TRUMP, PENGU) nobody keeps the devnet feeds fresh, so Halley brings the signed price itself: it reads Pyth's Hermes and
+posts the update through the Pyth receiver with every guardian signature checked, so the program sees a fully verified
+PriceUpdateV2. Prices are watched off chain for free and an update goes on chain only to list a market or when the line
+is crossed. Anyone can post the same update; the program does not care who brings it.
+
 On the site: program markets carry a "program" badge with links to the program, the market and its Touch record. Once
 the program has a touch on record, a YES holder sees **Get paid now** and sells YES to the reserve in one signature
 (Halley pays the network fee). Every hour the Merkle root of the new forecasts goes into a numbered Seal account of the

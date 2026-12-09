@@ -27,6 +27,66 @@ const FEEDS = {
   RAY: "91568baa8beb53db23eb3fb7f22c6e8bd303d103919e19733f2bb642d3e7987a",
   DOGE: "dcef50dd0a4cd2dcc17e45df1676dcb336a11a61c69df7a0299b0150c672d25c",
 };
+/* Long-tail Solana tokens. Nobody keeps their push feeds fresh on devnet, so Halley brings the update itself: it reads
+   the signed price from Pyth's Hermes and posts it through the Pyth receiver (all guardian signatures verified, so the
+   program sees a fully verified PriceUpdateV2). Anyone else can post the same update; the program does not care who. */
+const PULLED = {
+  BONK: "72b021217ca3fe68922a19aaf990109cb9d84e9ad004b4d2025ad6f529314419",
+  WIF: "4ca4beeca86f0d164160323817a4e42b10010a724c2217c6ee41b54cd4cc61fc",
+  JTO: "b43660a5f790c69354b0729a5ef9d50d68f1df92107540210b9cccba1f947cc2",
+  POPCAT: "b9312a7ee50e189ef045aa3c7842e099b061bd9bdc99ac645956c3b660dc8cce",
+  TRUMP: "879551021853eec7a7dc827578e8e69da7e4fa8148339aa0d3d5296405be4b1a",
+  PENGU: "bed3097008b9b5e3c93bec20be79cb43986b85a996475589351a21e67bae9b61",
+};
+Object.assign(FEEDS, PULLED);
+const pulled = (sym) => Boolean(PULLED[sym]);
+// Hermes needs a Pyth API key since Aug 2026 (PYTH_API_KEY, Railway only); without it the long-tail feeds wait
+const HERMES = process.env.HERMES_URL || "https://hermes.pyth.network";
+const pullReady = () => Boolean(process.env.PYTH_API_KEY);
+/** The latest signed Pyth update for a feed, off chain: price and the base64 update to post. */
+async function hermes(sym) {
+  if (!pullReady()) throw new Error("no_pyth_key");
+  const r = await fetch(`${HERMES}/v2/updates/price/latest?ids[]=${FEEDS[sym]}&encoding=base64`, { headers: { authorization: `Bearer ${process.env.PYTH_API_KEY}` }, signal: AbortSignal.timeout(10e3) });
+  if (!r.ok) throw new Error("hermes_" + r.status);
+  const j = await r.json(), p = j.parsed?.[0]?.price;
+  if (!p) throw new Error("hermes_empty");
+  const expo = Number(p.expo);
+  return { price: Number(p.price) * 10 ** expo, conf: Number(p.conf) * 10 ** expo, publishTime: Number(p.publish_time), data: j.binary.data };
+}
+let receiver = null;
+/** Posts the latest Pyth update of a feed into its push account (shard 0). Returns the signatures. */
+async function pushUpdate(sym) {
+  if (!FEEDS[sym]) throw new Error("unknown_feed");
+  if (!receiver) {
+    const { PythSolanaReceiver } = require("@pythnetwork/pyth-solana-receiver");
+    const { Wallet } = require("@coral-xyz/anchor");
+    receiver = new PythSolanaReceiver({ connection: conn(), wallet: new Wallet(chain.keypair()) });
+  }
+  const h = await hermes(sym);
+  const b = receiver.newTransactionBuilder({ closeUpdateAccounts: true });
+  await b.addUpdatePriceFeed(h.data, 0);
+  const txs = await b.buildVersionedTransactions({ computeUnitPriceMicroLamports: 50_000 });
+  const sigs = [];
+  for (const { tx, signers } of txs) {
+    tx.sign([chain.keypair(), ...signers]);
+    const sig = await conn().sendTransaction(tx, { skipPreflight: true, maxRetries: 5 });
+    for (let i = 0; i < 40; i++) {
+      await new Promise(r => setTimeout(r, 1500));
+      const st = (await conn().getSignatureStatuses([sig]).catch(() => null))?.value?.[0];
+      if (st?.err) throw new Error("pyth_update_failed " + JSON.stringify(st.err));
+      if (st?.confirmationStatus === "confirmed" || st?.confirmationStatus === "finalized") break;
+    }
+    sigs.push(sig);
+  }
+  return { sigs, price: h.price, publishTime: h.publishTime };
+}
+/** Fresh on chain for listing: posts an update first when the push account is older than the program allows. */
+async function freshPrice(sym) {
+  let px = await readPrice(sym);
+  if (pulled(sym) && (!px || Date.now() / 1000 - px.publishTime > maxAge(sym) - 30)) { await pushUpdate(sym); px = await readPrice(sym); }
+  return px;
+}
+
 /** Oldest Pyth price (seconds) the program accepts for listing, per feed: slower sponsored feeds get a wider window. */
 const MAX_AGE = { SOL: 120, BTC: 120, ETH: 120, JUP: 900, PYTH: 900, RAY: 900, DOGE: 900 };
 const maxAge = (sym) => MAX_AGE[sym] ?? 120;
@@ -337,5 +397,5 @@ async function reserve() {
   try { const b = await conn().getTokenAccountBalance(getAssociatedTokenAddressSync(new PublicKey(chain.USDC_MINT), AUTH(), true)); return Number(b.value.uiAmount) || 0; } catch { return 0; }
 }
 
-module.exports = { ensureFeeds, maxAge, fundReserve, programId, status, deploy, setup, createTouchMarket, recordTouch, resolve, sealOdds, buildPayAtTouch, vaultClaim, touch, config, reserve, readPrice, FEEDS,
+module.exports = { pullReady, pulled, hermes, pushUpdate, freshPrice, ensureFeeds, maxAge, fundReserve, programId, status, deploy, setup, createTouchMarket, recordTouch, resolve, sealOdds, buildPayAtTouch, vaultClaim, touch, config, reserve, readPrice, FEEDS,
   authority: () => AUTH().toBase58(), touchPda: (m) => touchPda(new PublicKey(m)).toBase58() };
