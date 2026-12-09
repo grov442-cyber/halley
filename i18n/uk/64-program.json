@@ -33,5 +33,14 @@
  "Stop": "Зупинити",
  "Keep me covered is on: up to {0} renewals of {1} mUSDC": "Автопродовження увімкнено: до {0} продовжень по {1} mUSDC",
  "Keep me covered stopped. Revoke the approve in your wallet to be sure.": "Автопродовження зупинено. Для певності відклич дозвіл у гаманці.",
- "renews this cover at each close, at the liquidation price then. One signature approves the budget; Halley can spend nothing else, and it stops when the position closes.": "продовжує цю страховку після кожного закриття, за ціною ліквідації на той момент. Один підпис затверджує бюджет; більше Halley нічого витратити не може, і все зупиняється, коли позицію закрито."
+ "renews this cover at each close, at the liquidation price then. One signature approves the budget; Halley can spend nothing else, and it stops when the position closes.": "продовжує цю страховку після кожного закриття, за ціною ліквідації на той момент. Один підпис затверджує бюджет; більше Halley нічого витратити не може, і все зупиняється, коли позицію закрито.",
+ "Cover a funding spike": "Страховка від стрибка фандингу",
+ "Copy link": "Скопіювати посилання",
+ "A link that opens this check": "Посилання, що відкриває цю перевірку",
+ "Funding is the other way a leveraged position bleeds. This pays if funding over the hold costs your side more than the line.": "Фандинг ще один спосіб, яким позиція з плечем втрачає гроші. Ця страховка платить, якщо фандинг за час утримання коштуватиме твоїй стороні більше за лінію.",
+ "Settles on": "Розрахунок за",
+ "Hyperliquid hourly funding record over the term": "погодинний фандинг Hyperliquid за строк",
+ "Funding when opened": "Фандинг на відкритті",
+ "Pays if funding over the term": "Платить, якщо фандинг за строк",
+ "Funding over the term": "Фандинг за строк"
 }

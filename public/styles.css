@@ -984,3 +984,6 @@ body.app .tbl table{min-width:0}
 .mk-keep { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 10px; font-size: 13.5px; line-height: 1.45; }
 .mk-keep-r { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; margin-top: 8px; }
 .mk-keep-r .amt { flex: 1 1 120px; }
+
+.ck-fc-r { display: flex; gap: 8px; flex-wrap: wrap; }
+.ck-fc-r .btn { display: inline-flex; gap: 8px; align-items: baseline; }

@@ -66,7 +66,7 @@ $('#theme').addEventListener('click', () => {
 /* ---------------- state ---------------- */
 const S = { token: null, dir: 'above', strike: null, days: 7, odds: null, board: [], me: null };
 /* halley.live is the shell; /app is the product. Same script, two modes. */
-const APP = /^\/(app|m)(\/|$)/.test(location.pathname);
+const APP = /^\/(app|m|c)(\/|$)/.test(location.pathname);
 document.body.classList.toggle('app', APP);
 const VIEWS = { home: 'Overview', mine: 'My cover', wallets: 'Wallets and signals', plan: 'Plan', positions: 'Positions', check: 'Check and open', funding: 'Earn funding', trade: 'Pacifica account', hyperliquid: 'Hyperliquid', cover: 'Cover market' };
 const ALIAS = { carry: 'funding', pacifica: 'trade', account: 'home', live: 'cover', sell: 'cover', levels: 'cover', inst: 'cover', court: 'mine' };
@@ -553,11 +553,13 @@ function renderMV() {
   $('#mkPool').textContent = (m.poolLiquidity != null ? Math.round(m.poolLiquidity) : Math.round(m.liquidity)).toLocaleString('en');
   const pos = BAL?.positions?.find(p => p.pda === m.pda);
   const facts = [
-    ['Spot when opened', fmtPx(m.spot)], m.kind === 'touch' ? ['Pays if price touches', `${fmtPx(m.strike)} (${m.dir})`] : ['Level', `${m.dir} ${fmtPx(m.strike)}`],
+    m.kind === 'funding' ? ['Funding when opened', `${(m.spot * 100).toFixed(4)}% an hour against ${m.position?.side ?? ''}s`] : ['Spot when opened', fmtPx(m.spot)],
+    m.kind === 'funding' ? ['Pays if funding over the term', `costs ${m.position?.side ?? ''}s over ${(Math.abs(m.strike) * 100).toFixed(3)}%`] : m.kind === 'touch' ? ['Pays if price touches', `${fmtPx(m.strike)} (${m.dir})`] : ['Level', `${m.dir} ${fmtPx(m.strike)}`],
     m.position?.side ? ['Insured position', `${m.position.side} ${m.position.leverage}× from ${fmtPx(m.position.entry)}`] : null,
     ['Priced by', m.source === 'engine' ? 'Halley engine' : m.program ? 'open model, listed by Halley\'s program' : 'open model on CoinGecko history'],
     m.coverage80 != null ? ['80% range held on history', pct(m.coverage80)] : null,
-    m.program ? ['Settles on', 'Pyth price, checked on chain by Halley\'s program (no key decides)'] : m.outcome ? [m.kind === 'touch' ? (m.dir === 'below' ? 'Lowest CoinGecko price' : 'Highest CoinGecko price') : 'CoinGecko price at close', fmtPx(m.settlePrice) + (m.settleProof?.at ? ` · ${m.settleProof.from ?? ''} ${new Date(m.settleProof.at).toUTCString().slice(17, 22)} UTC` : '')] : ['Settles on', m.kind === 'touch' ? 'CoinGecko low/high over the period' : 'CoinGecko price at close'],
+    m.kind === 'funding' ? (m.outcome ? ['Funding over the term', `${(m.settlePrice * 100).toFixed(3)}% · ${m.settleProof?.points ?? ''} hourly records`] : ['Settles on', 'Hyperliquid hourly funding record over the term']) : null,
+    m.kind === 'funding' ? null : m.program ? ['Settles on', 'Pyth price, checked on chain by Halley\'s program (no key decides)'] : m.outcome ? [m.kind === 'touch' ? (m.dir === 'below' ? 'Lowest CoinGecko price' : 'Highest CoinGecko price') : 'CoinGecko price at close', fmtPx(m.settlePrice) + (m.settleProof?.at ? ` · ${m.settleProof.from ?? ''} ${new Date(m.settleProof.at).toUTCString().slice(17, 22)} UTC` : '')] : ['Settles on', m.kind === 'touch' ? 'CoinGecko low/high over the period' : 'CoinGecko price at close'],
     m.touchedAt ? ['Level touched', `${fmtPx(m.touchPrice)} · ${new Date(m.touchedAt).toUTCString().slice(5, 22)} UTC`] : null,
     ['Trades through Halley', String(m.trades ?? 0)],
     m.exit?.length > 1 ? ['Sell 10 YES now → near the close', `${m.exit[0].usdc.toFixed(2)} → ${m.exit[m.exit.length - 1].usdc.toFixed(2)} mUSDC`] : null,
@@ -640,12 +642,25 @@ const usdS = v => v >= 1e9 ? '$' + (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? '$' +
 const CKERR = { unknown_asset: 'This coin is not covered yet.', bad_stop: 'Stop must be on the losing side of the price.', bad_target: 'Target must be on the winning side of the price.',
   bad_entry: 'Entry is too far from the price.', pool_too_thin: 'Pool too thin to insure safely (under $100K liquidity).', issuer_controls: 'Not insured: the issuer can still mint more or freeze accounts.', short_history: 'Not enough price history for this token.' };
 const ckErr = e => CKERR[e.code] || mErr(e);
-seg($('#ckSide'), b => { CK.side = b.dataset.d; runCheck(); });
-seg($('#ckDays'), b => { CK.days = +b.dataset.d; runCheck(); });
+const ckSetSide = seg($('#ckSide'), b => { CK.side = b.dataset.d; runCheck(); });
+const ckSetDays = seg($('#ckDays'), b => { CK.days = +b.dataset.d; runCheck(); });
+// one-click link /c/sol-10x-long(-3d): the check opens filled in
+(function clink() {
+  const m = /^\/c\/([a-z0-9]{1,12})-(\d{1,3}(?:\.5)?)x-(long|short)(?:-(\d{1,2})d)?\/?$/i.exec(location.pathname); if (!m) return;
+  CK.asset = 'c:' + m[1].toUpperCase(); CK.label = m[1].toUpperCase(); CK.lev = Math.min(50, +m[2]); CK.side = m[3].toLowerCase(); CK.days = m[4] ? +m[4] : 7;
+  if (![0, 1, 3, 7, 14].includes(CK.days)) CK.days = 7;
+  $('#ckLev').value = CK.lev; $('#ckLevV').textContent = CK.lev + '×'; ckSetSide(CK.side); ckSetDays(CK.days); $('#ckQ').value = CK.label;
+  history.replaceState(null, '', location.pathname + '#check');
+})();
 $('#ckLev').addEventListener('input', ev => { CK.lev = +ev.target.value; $('#ckLevV').textContent = CK.lev + '×'; clearTimeout(CK.t); CK.t = setTimeout(runCheck, 180); });
 ['#ckEntry', '#ckStop', '#ckTarget'].forEach(s => $(s).addEventListener('input', () => { clearTimeout(CK.t); CK.t = setTimeout(runCheck, 400); }));
 $('#ckCover').addEventListener('input', costLine);
 $('#ckForm').addEventListener('submit', ev => ev.preventDefault());
+$('#ckShare')?.addEventListener('click', () => {
+  if (!CK.asset.startsWith('c:')) return toast('Links work for coins in the engine list.');
+  const u = `${location.origin}/c/${CK.asset.slice(2).toLowerCase()}-${CK.lev}x-${CK.side}${CK.days !== 7 ? '-' + CK.days + 'd' : ''}`;
+  navigator.clipboard?.writeText(u); toast('Copied: ' + u.replace(/^https?:\/\//, ''));
+});
 
 (function ckSearch() {
   const q = $('#ckQ'), dd = $('#ckDd'); let timer, list = [], act = -1;
@@ -687,7 +702,7 @@ async function runCheck() {
   for (const [k, s] of [['entry', '#ckEntry'], ['stop', '#ckStop'], ['target', '#ckTarget']]) if ($(s).value) p.set(k, $(s).value);
   try {
     const r = await api('/api/check?' + p);
-    if (my !== ckSeq) return; CK.res = r; renderCheck();
+    if (my !== ckSeq) return; CK.res = r; renderCheck(); loadFc();
   } catch (e) { if (my === ckSeq) { $('#ckWho').textContent = ckErr(e); } }
   finally { if (my === ckSeq) $('#ckOut').classList.remove('skel'); }
 }
@@ -769,6 +784,28 @@ $('#ckInsure').addEventListener('click', async () => {
   } catch (e) { toast(ckErr(e)); }
   finally { b.disabled = false; b.textContent = 'Insure'; }
 });
+/* funding cover: three lines priced on Hyperliquid's own funding history for this coin, side and hold */
+let fcSeq = 0;
+async function loadFc() {
+  const box = $('#ckFc'); if (!box) return;
+  const my = ++fcSeq, days = CK.days >= 7 ? 7 : CK.days >= 3 ? 3 : 1;
+  if (!CK.asset.startsWith('c:')) return box.classList.add('hidden');
+  try {
+    const r = await api(`/api/fcover/quote?coin=${encodeURIComponent(CK.asset.slice(2))}&side=${CK.side}&days=${days}`);
+    if (my !== fcSeq) return;
+    const fp = x => (x * 100).toFixed(Math.abs(x) < 0.01 ? 3 : 2) + '%';
+    $('#ckFcTxt').textContent = `Funding is the other way a leveraged position bleeds. Over ${days} day${days > 1 ? 's' : ''} ${r.coin} funding has typically cost ${r.side}s ${fp(r.typical)}; the worst stretch in 90 days was ${fp(r.worst)}. Each YES pays 1 mUSDC if the term goes past the line.`;
+    $('#ckFcOpts').innerHTML = r.options.map(o => `<button type="button" class="btn" data-line="${o.line}">over ${fp(o.line)} <span class="t3 num">${pctS(o.p)}</span></button>`).join('');
+    $('#ckFcNote').textContent = `At ${CK.lev}× a $1,000 margin is a $${(1000 * CK.lev).toLocaleString()} position: past a line of ${fp(r.options[0].line)} it pays $${(1000 * CK.lev * r.options[0].line).toFixed(2)} in funding. ${r.source}.`;
+    $('#ckFcOpts').querySelectorAll('button').forEach(b => b.addEventListener('click', async () => {
+      if (!S.me) return openModal();
+      b.disabled = true;
+      try { const m = await api('/api/fcover', { method: 'POST', body: JSON.stringify({ coin: r.coin, side: r.side, days, line: +b.dataset.line }) }); loadLive(); await openMarketView(m.pda, m); }
+      catch (e) { toast(ckErr(e)); } finally { b.disabled = false; }
+    }));
+    box.classList.remove('hidden');
+  } catch { if (my === fcSeq) box.classList.add('hidden'); }
+}
 if (APP) runCheck();
 
 /* ================= court: luck or skill on Halley bets (engine /v1/court/bets) ================= */

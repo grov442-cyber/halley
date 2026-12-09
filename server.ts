@@ -1456,6 +1456,96 @@ async function openPolicy(creator: string, b: any) {
   return getMarket(r.pda);
 }
 
+/* ---------------- funding cover: pays if a perp's funding costs your side more than a line over the term ----------------
+   Funding is the other way a leveraged position bleeds. The record is Hyperliquid's own hourly funding (public, mainnet):
+   the market asks whether the sum of the hourly rates over the term goes past the line, against longs (positive) or
+   shorts (negative). Priced on that history: the share of all past windows of the same length that crossed the line,
+   half on 90 days, half on the last 14 (the regime now), never under 2%. Settled on the same record at the close. */
+const HL_MAIN = "https://api.hyperliquid.xyz/info";
+const FC_DAYS = [1, 3, 7];
+async function hlFunding(coin: string, fromMs: number, toMs = Date.now()): Promise<{ t: number; r: number }[]> {
+  const out: { t: number; r: number }[] = [];
+  let start = fromMs;
+  for (let i = 0; i < 12 && start < toMs; i++) {
+    const r = await fetch(HL_MAIN, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: "fundingHistory", coin, startTime: start, endTime: toMs }), signal: AbortSignal.timeout(15e3) });
+    if (!r.ok) throw new HttpError(503, "funding_unavailable");
+    const j: any[] = await r.json();
+    if (!Array.isArray(j) || !j.length) break;
+    for (const x of j) out.push({ t: Number(x.time), r: Number(x.fundingRate) });
+    start = Number(j[j.length - 1].time) + 1;
+    if (j.length < 500) break;
+  }
+  return out.filter(x => Number.isFinite(x.r) && x.t <= toMs);
+}
+const hlHist = (coin: string) => cached("hlf:" + coin, 3600e3, () => hlFunding(coin, Date.now() - 90 * 86400e3));
+/** P(sum of the next `hours` hourly rates, signed against `side`, >= need). */
+function fundingP(rates: number[], hours: number, need: number) {
+  const share = (xs: number[]) => {
+    if (xs.length < hours + 24) return null;
+    let sum = 0, hit = 0, n = 0;
+    for (let i = 0; i < xs.length; i++) { sum += xs[i]; if (i >= hours) sum -= xs[i - hours]; if (i >= hours - 1) { n++; if (sum >= need) hit++; } }
+    return (hit + 0.5) / (n + 1);
+  };
+  const all = share(rates), recent = share(rates.slice(-14 * 24));
+  if (all == null) return null;
+  return Math.min(0.95, Math.max(0.02, recent == null ? all : 0.5 * all + 0.5 * recent));
+}
+const fcSign = (side: string) => side === "short" ? -1 : 1;
+async function fundingQuote(b: any) {
+  const coin = String(b.coin ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12), side = b.side === "short" ? "short" : "long";
+  const days = FC_DAYS.includes(Number(b.days)) ? Number(b.days) : 7, hours = days * 24;
+  const h = await hlHist(coin);
+  if (h.length < 30 * 24) throw new HttpError(404, "no_funding_history");
+  const sg = fcSign(side), rates = h.map(x => x.r * sg);           // positive = this side pays
+  const win: number[] = []; let sum = 0;
+  for (let i = 0; i < rates.length; i++) { sum += rates[i]; if (i >= hours) sum -= rates[i - hours]; if (i >= hours - 1) win.push(sum); }
+  const sorted = [...win].sort((x, y) => x - y), qt = (f: number) => sorted[Math.min(sorted.length - 1, Math.floor(f * sorted.length))];
+  const now = h.slice(-24).reduce((a, x) => a + x.r * sg, 0) / Math.min(24, h.length);
+  const floor = hours * 0.0000025;                                  // a fifth of the base rate (0.00125%/h): the line is always a real cost
+  const lines = [...new Set([0.75, 0.9, 0.97].map(f => Math.max(floor, qt(f))).map(x => Number(x.toPrecision(2))))].sort((x, y) => x - y);
+  const options = lines.map(line => ({ line, p: fundingP(rates, hours, line), perTenK: line * 10000 }));
+  return { coin, side, days, hours, nowHourly: now, typical: qt(0.5), worst: sorted.at(-1), points: h.length, options,
+    source: "Hyperliquid hourly funding, 90 days", note: "YES pays 1 mUSDC each if funding over the term costs this side more than the line. A $10,000 position pays the line × $10,000 in funding at that point." };
+}
+function fundingQuestion(coin: string, side: string, line: number, end: Date) {
+  const mon = end.toLocaleString("en-GB", { month: "short", timeZone: "UTC" });
+  return `Will ${coin} funding cost ${side}s over ${(line * 100).toFixed(line < 0.01 ? 2 : 1)}% by ${end.getUTCDate()} ${mon} ${pad(end.getUTCHours())}:${pad(end.getUTCMinutes())} UTC?`;
+}
+async function openFundingCover(creator: string, b: any) {
+  const qt = await fundingQuote(b);
+  const line = Number(b.line);
+  const opt = qt.options.find(o => Math.abs(o.line - line) < 1e-12) ?? (line > 0 && line < 0.5 ? { line, p: fundingP((await hlHist(qt.coin)).map(x => x.r * fcSign(qt.side)), qt.hours, line), perTenK: line * 1e4 } : null);
+  if (!opt || opt.p == null) throw new HttpError(400, "bad_line");
+  const dir = qt.side === "short" ? "below" : "above", strike = qt.side === "short" ? -opt.line : opt.line, days = qt.days, mint = "hl:" + qt.coin;
+  const dup = await q(`select pda from markets where kind = 'funding' and mint = $1 and dir = $2 and abs(strike - $3) < 1e-9 and days = $4 and settled_at is null and created_at > now() - interval '1 hour'`, [mint, dir, strike, days]);
+  if (dup.length) return getMarket(dup[0].pda);
+  const [{ n: mineToday }] = await q(`select count(*)::int n from markets where creator = $1 and created_at > now() - interval '1 day'`, [creator]);
+  if (mineToday >= PER_WALLET_DAY) throw new HttpError(429, "market_limit");
+  const b0 = await chain.builderStatus();
+  if (!b0.configured) throw new HttpError(503, "chain_not_configured");
+  if (b0.sol < 0.06) throw new HttpError(503, "maker_needs_sol");
+  if (b0.usdc < MARKET_LIQUIDITY) { chain.topUpBuilder().catch(() => {}); throw new HttpError(503, "maker_needs_usdc"); }
+  const durationSecs = qt.hours * 3600, end = new Date(Date.now() + durationSecs * 1000);
+  const question = fundingQuestion(qt.coin, qt.side, opt.line, end);
+  const seedBps = seedWithLoad(opt.p);
+  const r = await chain.createMarket({ name: question, durationSecs, initialPriceBps: seedBps, depositUsdc: MARKET_LIQUIDITY });
+  await q(`insert into markets (market_id, pda, mint, symbol, question, dir, strike, spot, days, fair, seed_bps, source, coverage80, liquidity_usdc, creator, tx, end_at, kind, position)
+    values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'funding',$18)`,
+    [r.marketId, r.pda, mint, qt.coin, question, dir, strike, qt.nowHourly * fcSign(qt.side), days, opt.p, seedBps, qt.source, null, MARKET_LIQUIDITY, creator, r.signature, end,
+     JSON.stringify({ venue: "hyperliquid", coin: qt.coin, side: qt.side, line: opt.line })]);
+  chain.topUpBuilder().catch(() => {});
+  return getMarket(r.pda);
+}
+/** Funding over a market's term, as Hyperliquid recorded it; null until the record covers the whole term. */
+async function fundingSettle(m: any) {
+  const from = +new Date(m.created_at), to = +new Date(m.end_at), coin = String(m.mint).slice(3);
+  const pts = (await hlFunding(coin, from, to)).filter(x => x.t > from && x.t <= to);
+  const hours = (to - from) / 3600e3;
+  if (pts.length < Math.floor(hours) - 1) return null;
+  const sum = pts.reduce((a, x) => a + x.r, 0);
+  return { sum, points: pts.length, first: new Date(pts[0].t).toISOString(), last: new Date(pts.at(-1)!.t).toISOString() };
+}
+
 /** The position a policy insures. With the wallet given, its margin is read again from the venue (the cached positions
     report); a margin only the browser vouches for is held to COVER_UNVERIFIED. The wallet is not stored: markets are public. */
 const COVER_UNVERIFIED = 50;
@@ -1613,7 +1703,12 @@ async function settleDue() {
         if (m.program === "halley-guard") { await settleProgramMarket(m); continue; }
         let price: number, yes: boolean;
         const proof: any = {};
-        if (m.kind === "touch") {
+        if (m.kind === "funding") {
+          const f = await fundingSettle(m);
+          if (!f) { if (Date.now() - +new Date(m.end_at) < 6 * 3600e3) continue; throw new Error("funding_record_incomplete"); }
+          price = f.sum; Object.assign(proof, { from: "Hyperliquid fundingHistory", points: f.points, at: f.last, first: f.first });
+          yes = m.dir === "below" ? price <= Number(m.strike) : price >= Number(m.strike);
+        } else if (m.kind === "touch") {
           price = await pathExtreme(m.mint, new Date(m.created_at), new Date(m.end_at), m.dir, proof);
           if (Number(m.spot) > 0 && (m.dir === "below" ? Number(m.spot) < price : Number(m.spot) > price)) { price = Number(m.spot); Object.assign(proof, { at: new Date(m.created_at).toISOString(), from: "opening price" }); }   // the period starts at the opening price
           yes = m.dir === "below" ? price <= m.strike : price >= m.strike;
@@ -1637,6 +1732,12 @@ const FEE = 0.02;
 async function fairNow(m: any): Promise<{ p: number | null; why?: string }> {
   const hours = (+new Date(m.end_at) - Date.now()) / 3600e3;
   if (hours < 0.1) return { p: null, why: "closing" };
+  if (m.kind === "funding") {   // what is left to cross: the line minus the funding already paid, over the hours left
+    const sg = m.dir === "below" ? -1 : 1, h = await hlHist(String(m.mint).slice(3));
+    const paid = h.filter(x => x.t > +new Date(m.created_at)).reduce((a, x) => a + x.r * sg, 0), need = Number(m.strike) * sg - paid;
+    if (need <= 0) return { p: 1, why: "touched" };
+    return { p: fundingP(h.map(x => x.r * sg), Math.max(1, Math.round(hours)), need) };
+  }
   const a = await assetInfo(m.mint);
   if (m.kind === "touch") {
     const hit = (x: number) => m.dir === "below" ? x <= m.strike : x >= m.strike;
@@ -1975,6 +2076,8 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
       return send(res, 200, await cached("phxaut:" + sym, 120e3, () => phoenixAutopsy(sym)));
     }
     case "/api/check": return send(res, 200, await checkTrade(Object.fromEntries(q)));
+    case "/api/fcover/quote": { const b = Object.fromEntries(q.entries()); return send(res, 200, await cached(`fcq:${b.coin}:${b.side}:${b.days}`, 600e3, () => fundingQuote(b))); }
+    case "/api/fcover": { if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await openFundingCover(me, await body(req))); }
     case "/api/insure": { if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await openInsurance(me, await body(req))); }
     case "/api/assets": return send(res, 200, { engine: [...(await universe())].sort() }, { "cache-control": "public, max-age=3600" });
     case "/api/market": {
@@ -2148,7 +2251,24 @@ function noteLang(req: IncomingMessage, owner?: string | null, tgId?: number | n
   if (tgId && langNoted.get("tg:" + tgId) !== c) { langNoted.set("tg:" + tgId, c); q(`update tg_users set lang = $2 where user_id = $1`, [tgId, c]).catch(() => {}); }
 }
 
+/* one-click links: /c/sol-10x-long (optional -3d, default 7 days) opens the check filled in, and the link preview
+   already carries the answer, so a trader can paste it in a chat and the odds show before anyone clicks */
+const CLINK = /^\/c\/([a-z0-9]{1,12})-(\d{1,3}(?:\.5)?)x-(long|short)(?:-(\d{1,2})d)?\/?$/i;
+async function clinkMeta(path: string, site: string) {
+  const m = CLINK.exec(path); if (!m) return null;
+  const sym = m[1].toUpperCase(), lev = Number(m[2]), side = m[3].toLowerCase(), days = m[4] ? Number(m[4]) : 7;
+  if (!(lev >= 1 && lev <= 100) || days > 30) return null;
+  const r: any = await cached(`clink:${sym}:${lev}:${side}:${days}`, 300e3, () => checkTrade({ asset: "c:" + sym, side, leverage: lev, days })).catch(() => null);
+  const t = Array.isArray(r?.liquidation?.touch) ? r.liquidation.touch.at(-1) : r?.liquidation?.touch;
+  const pc = (x: number) => x < 0.001 ? "under 0.1%" : (x * 100).toFixed(x < 0.1 ? 1 : 0) + "%";
+  const title = r ? `${sym} ${lev}× ${side}: ${pc(Number(t))} chance of liquidation in ${days} day${days > 1 ? "s" : ""}` : `${sym} ${lev}× ${side}: liquidation odds`;
+  const desc = r ? `Liquidation at ${fmtStrike(r.liquidation.price)}, ${(Math.abs(r.liquidation.distance) * 100).toFixed(1)}% away. The safest leverage for this hold is ${r.liquidation.maxLeverage ?? "—"}×. Check it, then insure it on Solana.` : "Check the chance a perp position gets liquidated, then insure it on Solana.";
+  const esc = (x: string) => x.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  return { title: title + " · Halley", head: `<meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:url" content="${esc(site + path)}"><meta property="og:site_name" content="Halley"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="${esc(title)}"><meta name="twitter:description" content="${esc(desc)}">`, desc: esc(desc) };
+}
 async function serveStatic(res: ServerResponse, path: string, lang: Lang = "en", setLang = false) {
+  const cm = CLINK.test(path) ? await clinkMeta(path, SITE()) : null;
+  if (cm) path = "/index.html";
   let p = normalize(decodeURIComponent(path)).replace(/^(\.\.[/\\])+/, "");
   if (p === "/" || p === "") p = "/index.html";
   let file = join(PUBLIC, p);
@@ -2160,6 +2280,7 @@ async function serveStatic(res: ServerResponse, path: string, lang: Lang = "en",
     const ext = extname(file);
     if (ext === ".html") {
       body = body.toString().replaceAll("__V__", BUILD);
+      if (cm) body = body.replace(/<title>[^<]*<\/title>/, `<title>${cm.title.replace(/</g, "&lt;")}</title>`).replace(/(<meta name="description" content=")[^"]*"/, `$1${cm.desc}"`).replace("</head>", cm.head + "</head>");
       if (lang !== "en") {
         // the page is translated before it is shown: hidden until public/i18n.js has run over it
         body = body.replace(/<html lang="en"/i, `<html lang="${lang}" class="i18n-wait"`)
@@ -3301,7 +3422,7 @@ async function alertSettled(m: any, yes: boolean, price: number) {
     sum(case when action='buyNo' then coalesce(shares,0) when action='sellNo' then -coalesce(amount,0) else 0 end) n from trades where pda = $1 group by wallet`, [m.pda]);
   for (const w of ws) {
     const win = Math.max(0, Number(yes ? w.y : w.n));
-    const html = `<b>Settled ${yes ? "YES" : "NO"}</b>: ${hx(m.question)}\n${m.kind === "touch" ? (yes ? "The level was touched" : "The level held") : "Closed"} at ${fmtStrike(price)} (CoinGecko). `
+    const html = `<b>Settled ${yes ? "YES" : "NO"}</b>: ${hx(m.question)}\n${m.kind === "funding" ? `Funding over the term came to ${(price * 100).toFixed(3)}% (Hyperliquid record). ` : `${m.kind === "touch" ? (yes ? "The level was touched" : "The level held") : "Closed"} at ${fmtStrike(price)} (CoinGecko). `}`
       + (win > 0.0001 ? `You can claim <b>${win.toFixed(2)} mUSDC</b> in your account.` : `Nothing to claim on this one.`);
     await acctRow(w.wallet).catch(() => {});
     await alertOwner(w.wallet, "settled", html).catch(e => console.error("alert settled", e?.message));

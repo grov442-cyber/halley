@@ -219,7 +219,7 @@
       <small class="t3" id="ckNote">Prices from CoinGecko. Odds from the Halley engine. Tokens outside its list are priced from their CoinGecko history.</small>
     </form>
     <div class="ck-out" id="ckOut">
-      <div class="ck-head"><span class="t3" id="ckWho">—</span><span class="t3 num" id="ckWhen"></span></div>
+      <div class="ck-head"><span class="t3" id="ckWho">—</span><span class="t3 num" id="ckWhen"></span><button type="button" class="lnk t3" id="ckShare" title="A link that opens this check">Copy link</button></div>
       <div class="ck-liq">
         <div><div class="k">Chance to touch liquidation</div><div class="v big num" id="ckTouch">—</div></div>
         <div><div class="k">Liquidation price</div><div class="v num" id="ckLiq">—</div><small class="t3 num" id="ckLiqD"></small></div>
@@ -232,6 +232,11 @@
         <label class="amt"><span>Cover</span><input id="ckCover" type="number" min="1" max="500" step="1" value="50" inputmode="decimal"><span class="t3">mUSDC</span></label>
         <button class="btn btn-acc btn-lg" id="ckInsure" type="button">Insure</button>
         <small class="t3" id="ckCost">—</small>
+      </div>
+      <div class="ck-ins ck-fc hidden" id="ckFc">
+        <div><b>Cover a funding spike</b> <span class="tag">new</span><p class="t3" id="ckFcTxt">Funding is the other way a leveraged position bleeds. This pays if funding over the hold costs your side more than the line.</p></div>
+        <div class="ck-fc-r" id="ckFcOpts"></div>
+        <small class="t3" id="ckFcNote"></small>
       </div>
       <div class="ck-ins ck-open" id="ckOpen">
         <div><b>Open it on Pacifica</b> <span class="tag">testnet</span>

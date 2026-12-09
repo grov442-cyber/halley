@@ -253,6 +253,14 @@ price then: one SPL approve gives Halley a budget of the trader's mUSDC and noth
 premium as delegate, buys YES on the new market and sends all of it to the trader, three transactions on chain. It stops
 when the position closes, the budget is spent or the approve is revoked.
 
+**Funding cover.** Funding is the other way a leveraged position bleeds. For any coin, side and hold, Halley reads
+Hyperliquid's public hourly funding for 90 days and offers three lines: YES pays 1 mUSDC if funding over the term costs
+that side more than the line. Priced on the share of all past windows of that length that crossed it (half 90 days, half
+the last 14), settled on the same public record at the close. `GET /api/fcover/quote?coin=SOL&side=long&days=7`.
+
+**One-click links.** `halley.live/c/sol-10x-long` (or `-3d`) opens the check filled in, and the link preview already
+carries the answer ("SOL 10× long: 40% chance of liquidation in 7 days"), so a chat sees the odds before anyone clicks.
+
 **For judges: https://halley.live/judge** puts every claim next to the place to check it: the program and its build
 hash, the Pyth prices it reads, its markets, the sealed forecasts, live accuracy and the recalibration chosen out of
 sample, Phoenix liquidations and the autopsy of each (the odds Halley had sealed before it).
