@@ -355,8 +355,9 @@ async function riskOf(a: Asset, side: "long" | "short", entry: number, leverage:
   if (!a.engine) body.dailyCloses = (closes ?? await assetCloses(a)).slice(-400);
   const r = await engine("/v1/risk", body);
   if (!r || !Number.isFinite(r.touchProbability)) throw unavailable();
-  const raw = r.touchProbability, touch = k ? plattOf(k, raw) : raw;
-  return { liquidationPrice: r.liquidationPrice, touch, touchRaw: raw, recalibrated: Boolean(k),
+  const raw = r.touchProbability, bl = !k && r.liquidationPrice > 0 ? blendOf(a.engine ? "engine" : "open", raw, Math.log(r.liquidationPrice / a.price), hours) : null;
+  const touch = k ? plattOf(k, raw) : bl ?? raw;
+  return { liquidationPrice: r.liquidationPrice, touch, touchRaw: raw, recalibrated: Boolean(k) || bl != null,
     maxLeverage: r.maxLeverageForRisk ?? null, source: r.source ?? "engine", calibration: r.calibration ?? null };
 }
 /** Chance the price touches `barrier` before `hours` pass. The barrier is posed to the engine as a liquidation level. */
@@ -1491,6 +1492,7 @@ async function preparePro(user: string) {
 async function prepareTrade(user: string, b: any) {
   const pda = String(b.pda ?? ""), action = String(b.action ?? ""), amount = Number(b.amount ?? 0);
   const m = await getMarket(pda);
+  if (action === "payNow") return preparePayNow(user, m, amount);
   if (action !== "claim" && (m.settledAt || m.resolvedOnChain)) throw new HttpError(409, "market_closed");
   if (m.touchedAt && (action === "buyYes" || action === "buyNo")) throw new HttpError(409, "touched");
   if ((action === "buyYes" || action === "buyNo") && closingSoon(m)) throw new HttpError(409, "closing");
@@ -1501,6 +1503,25 @@ async function prepareTrade(user: string, b: any) {
   for (const [k, v] of pending) if (v.exp < Date.now()) pending.delete(k);
   pending.set(ref, { message: t.message, user, pda, action, amount, shares: Number(t.summary?.out) || null, exp: Date.now() + 120e3 });
   return { ref, tx: t.tx, message: t.message, summary: t.summary };
+}
+/* pay at the touch: on a market Halley's program resolves, once the program has a touch on record, YES is sold to the
+   program's reserve at 1 mUSDC each right away. The program checks the touch and pays; Halley only builds the transaction. */
+async function preparePayNow(user: string, m: any, amount: number) {
+  if (!m.program) throw new HttpError(409, "not_program_market");
+  const t: any = await guard.touch(m.pda);
+  if (!t?.touched) throw new HttpError(409, "not_touched");
+  if (t.outcome !== "open") throw new HttpError(409, "market_closed");
+  const w = await chain.wallet(user, [m.pda]);
+  const yes = w.positions.find((p: any) => p.pda === m.pda)?.yes ?? 0;
+  const rsv = await guard.reserve();
+  const pay = Math.floor(Math.min(amount > 0 ? amount : yes, yes, rsv) * 1e6) / 1e6;
+  if (yes <= 0) throw new HttpError(409, "no_yes");
+  if (pay <= 0) throw new HttpError(503, "reserve_empty");
+  const t2 = await guard.buildPayAtTouch(user, m.pda, pay, { sponsor: true });
+  const ref = randomBytes(12).toString("hex");
+  for (const [k, v] of pending) if (v.exp < Date.now()) pending.delete(k);
+  pending.set(ref, { message: t2.message, user, pda: m.pda, action: "payNow", amount: pay, shares: pay, exp: Date.now() + 120e3 });
+  return { ref, tx: t2.tx, message: t2.message, summary: { out: pay, fee: 0, payNow: true, reserve: rsv } };
 }
 async function submitTrade(user: string, b: any) {
   const p = pending.get(String(b.ref ?? ""));
@@ -1898,13 +1919,22 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
         return { venue: "phoenix", network: "mainnet", coin: sym, count: list.length, liquidations: list.slice(0, 50), at: new Date().toISOString() };
       }));
     }
+    case "/api/phoenix/autopsy": {
+      const sym = (q.get("coin") ?? "SOL").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12) || "SOL";
+      return send(res, 200, await cached("phxaut:" + sym, 120e3, () => phoenixAutopsy(sym)));
+    }
     case "/api/check": return send(res, 200, await checkTrade(Object.fromEntries(q)));
     case "/api/insure": { if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await openInsurance(me, await body(req))); }
     case "/api/assets": return send(res, 200, { engine: [...(await universe())].sort() }, { "cache-control": "public, max-age=3600" });
     case "/api/market": {
       const m: any = await getMarket(q.get("pda") ?? "");
       const exit = m.crowd != null && !m.touchedAt ? await cached("exit:" + m.pda, 60e3, () => chain.exitClock(m.pda, 10)).catch(() => null) : null;
-      return send(res, 200, { ...m, exit });
+      const onchain = m.program ? await cached("gt:" + m.pda, 15e3, async () => {
+        const t: any = await guard.touch(m.pda).catch(() => null);
+        return t ? { touched: t.touched, touchPrice: t.touchAt, touchPublishTs: t.touchPublishTs || null, touchedBy: t.touched ? t.touchedBy : null,
+          outcome: t.outcome, line: t.line, open: t.open, paidAtTouch: t.paidAtTouch, reserve: await guard.reserve() } : null;
+      }).catch(() => null) : null;
+      return send(res, 200, { ...m, exit, onchain });
     }
     case "/api/pacifica": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); return send(res, 200, await pacState(me), { "cache-control": "no-store" }); }
     case "/api/pacifica/fund": { const me = sessionOf(req); if (!me) throw new HttpError(401, "sign_in"); if (req.method !== "POST") throw new HttpError(405, "method_not_allowed"); return send(res, 200, await pacFund(me)); }
@@ -2582,7 +2612,10 @@ function recalScore(train: any[], test: any[]) {
   const base = new Map<string, { n: number; k: number }>(), bk = (r: any) => `${r.hours}|${Math.round(Math.abs(r.dist) * 100)}`;
   for (const r of train) { const b = base.get(bk(r)) ?? { n: 0, k: 0 }; b.n++; b.k += y(r); base.set(bk(r), b); }
   const ref = (r: any) => { const b = base.get(bk(r)); return b ? (b.k + 0.5) / (b.n + 1) : 0.5; };
-  const err = test.map(r => ({ raw: (r.p - y(r)) ** 2, cal: (plattOf(k, r.p) - y(r)) ** 2, ref: (ref(r) - y(r)) ** 2, g: String(r.made_at).slice(0, 13) }));
+  // blend: w * model + (1 - w) * base rate of the same term and distance, w chosen on the training checks
+  let w = 1, best = Infinity;
+  for (let i = 0; i <= 20; i++) { const ww = i / 20, b = train.reduce((t, r) => t + (ww * r.p + (1 - ww) * ref(r) - y(r)) ** 2, 0); if (b < best) { best = b; w = ww; } }
+  const err = test.map(r => ({ raw: (r.p - y(r)) ** 2, cal: (plattOf(k, r.p) - y(r)) ** 2, ref: (ref(r) - y(r)) ** 2, blend: (w * r.p + (1 - w) * ref(r) - y(r)) ** 2, g: String(r.made_at).slice(0, 13) }));
   const mean = (xs: any[], f: (e: any) => number) => xs.reduce((s, e) => s + f(e), 0) / (xs.length || 1);
   // 95% interval of (recalibrated - raw) Brier, resampling whole rounds: checks logged at the same time move together
   const groups = [...new Map(err.map(e => [e.g, [] as any[]])).keys()].map(g => err.filter(e => e.g === g));
@@ -2593,9 +2626,46 @@ function recalScore(train: any[], test: any[]) {
     diffs.push(mean(pick, e => e.cal) - mean(pick, e => e.raw));
   }
   diffs.sort((x, z) => x - z);
-  return { k, trainN: train.length, testN: test.length, brierRaw: mean(err, e => e.raw), brierCal: mean(err, e => e.cal), brierRef: mean(err, e => e.ref),
+  return { k, w, trainN: train.length, testN: test.length, brierRaw: mean(err, e => e.raw), brierCal: mean(err, e => e.cal), brierRef: mean(err, e => e.ref), brierBlend: mean(err, e => e.blend),
     diffLo: diffs[Math.floor(diffs.length * 0.025)] ?? null, diffHi: diffs[Math.floor(diffs.length * 0.975)] ?? null,
     saidRaw: mean(test, r => r.p), saidCal: mean(test, r => plattOf(k, r.p)), happened: mean(test, r => y(r)) };
+}
+
+/* ---------------- Phoenix liquidation autopsy ----------------
+   For each recent Phoenix liquidation, the odds Halley had already put on record for that price: the live forecast made
+   in the day before, for a level between the price then and the liquidation price, whose term covers the liquidation.
+   Every such forecast was hashed into a memo and sealed by the program before its term ended, so the odds are not
+   hindsight. Liquidations within 30 minutes of each other are one event (cascades fill at many prices). */
+async function phoenixAutopsy(sym: string) {
+  const list = await venues.phoenixLiquidations(sym, 3);
+  const events: any[] = [];
+  for (const l of list) {
+    const t = Date.parse(l.time), e = events.find(x => Math.abs(x.t - t) < 30 * 60e3);
+    if (e) { e.fills++; e.notional += l.notional; e.qty += l.qty; if (l.notional > e.top.notional) e.top = l; e.low = Math.min(e.low, l.price); e.high = Math.max(e.high, l.price); }
+    else events.push({ t, fills: 1, notional: l.notional, qty: l.qty, top: l, low: l.price, high: l.price });
+  }
+  const out = [];
+  for (const e of events.slice(0, 8)) {
+    const at = new Date(e.t);
+    // which way the price went: compare with Halley's last forecast spot before the event
+    const [ref] = await q(`select spot from checks where asset = $1 and run in ('fwd','pos') and made_at <= $2 order by made_at desc limit 1`, [sym, at]).catch(() => []);
+    const spot = ref ? Number(ref.spot) : null;
+    const down = spot == null ? true : e.top.price < spot;
+    const P = down ? e.low : e.high;
+    const [c] = await q(`select id, run, model, made_at, spot, level, hours, p, due_at, touched from checks
+      where asset = $1 and run in ('fwd','pos') and made_at between $2::timestamptz - interval '24 hours' and $2 and due_at >= $2
+        and ${down ? "level < spot and level >= $3" : "level > spot and level <= $3"}
+      order by abs(level - $3) / $3 asc, made_at desc limit 1`, [sym, at, P]).catch(() => []);
+    let seal = null;
+    if (c) {
+      const [cm] = await q(`select id, tx, seal_index, seal_tx from commits where kind = 'checks' and tx is not null and $1 between first_id and last_id order by id limit 1`, [c.id]).catch(() => []);
+      if (cm) seal = { commit: cm.id, memoTx: cm.tx, sealIndex: cm.seal_index != null ? Number(cm.seal_index) : null, sealTx: cm.seal_tx ?? null };
+    }
+    out.push({ at: at.toISOString(), coin: sym, side: down ? "long" : "short", fills: e.fills, qty: e.qty, notional: e.notional, price: P, tx: e.top.sig,
+      halley: c ? { checkId: Number(c.id), model: c.model, madeAt: c.made_at, spot: Number(c.spot), level: Number(c.level), hours: c.hours, p: Number(c.p),
+        beforeH: (e.t - +new Date(c.made_at)) / 3600e3, scored: c.touched, seal } : null });
+  }
+  return { venue: "phoenix", coin: sym, events: out, note: "odds are Halley's live forecasts made before each liquidation, for a level the price crossed on the way; each sits in a sealed batch", at: new Date().toISOString() };
 }
 
 /* ---------------- pre-registered forecasts: every live check is hashed onto Solana before its term ends ----------------
@@ -2603,6 +2673,17 @@ function recalScore(train: any[], test: any[]) {
    the hash goes into a memo transaction from the treasury. /api/commits/<id> gives back the exact lines: hash them
    and compare with the memo on Solscan. The block time is before the first check could be scored, so the odds were on
    record before anyone knew the outcome. */
+/** Merkle root over SHA-256 of each line; an odd node is paired with itself. One line can be proven with its path. */
+function merkleRoot(lines: string[]): Buffer {
+  let level = lines.map(l => createHash("sha256").update(l).digest());
+  if (!level.length) return Buffer.alloc(32);
+  while (level.length > 1) {
+    const next: Buffer[] = [];
+    for (let i = 0; i < level.length; i += 2) next.push(createHash("sha256").update(Buffer.concat([level[i], level[i + 1] ?? level[i]])).digest());
+    level = next;
+  }
+  return level[0];
+}
 const commitLine = (r: any) => [r.id, r.model, r.asset, new Date(r.made_at).toISOString(), r.spot, r.level, r.hours, r.p, new Date(r.due_at).toISOString()].join("|");
 let commitBusy = false;
 async function commitChecks() {
@@ -2618,9 +2699,20 @@ async function commitChecks() {
     const firstId = rows[0].id, lastId = rows[rows.length - 1].id, firstDue = rows.reduce((m: any, r: any) => r.due_at < m ? r.due_at : m, rows[0].due_at);
     const text = `halley checks v1 ${firstId}-${lastId} n=${rows.length} sha256=${hash}`;
     const tx = await chain.memo(text);
-    await q(`insert into commits (at, kind, first_id, last_id, n, hash, tx, first_due) values ($7,'checks',$1,$2,$3,$4,$5,$6)`, [firstId, lastId, rows.length, hash, tx, firstDue, cut]);
+    const [c] = await q(`insert into commits (at, kind, first_id, last_id, n, hash, tx, first_due) values ($7,'checks',$1,$2,$3,$4,$5,$6) returning id`, [firstId, lastId, rows.length, hash, tx, firstDue, cut]);
     cache.delete("commits");
     console.log("commit", text, tx);
+    // the same batch sealed by Halley's own program: a numbered Seal account holding the Merkle root of the lines
+    try {
+      const cfg: any = await guard.config();
+      if (cfg && !cfg.paused) {
+        const root = merkleRoot(rows.map(commitLine));
+        const ts = rows.map((r: any) => Math.floor(+new Date(r.made_at) / 1000));
+        const sealTx = await guard.sealOdds(cfg.seals, root, rows.length, Math.min(...ts), Math.max(...ts));
+        await q(`update commits set seal_index = $2, seal_root = $3, seal_tx = $4 where id = $1`, [c.id, cfg.seals, root.toString("hex"), sealTx]);
+        console.log("sealed", cfg.seals, sealTx);
+      }
+    } catch (e) { console.error("seal", String((e as Error)?.message ?? e).slice(0, 200)); }
   } finally { commitBusy = false; }
 }
 setTimeout(() => commitChecks().catch(e => console.error("commit", e?.message)), 90e3);
@@ -2634,11 +2726,13 @@ async function commitsApi(path: string) {
       .filter((r: any) => c.kind === "late" ? new Date(r.due_at) > new Date(c.at) : new Date(r.made_at).getTime() > new Date(c.at).getTime() - 2 * 3600e3);
     const lines = rows.map(commitLine).join("\n");
     return { id: c.id, at: c.at, tx: c.tx, kind: c.kind, note: c.kind === "late" ? "first test batch: it held checks made days earlier, so it does not count as pre-registered" : undefined, memo: `halley checks v1 ${c.first_id}-${c.last_id} n=${c.n} sha256=${c.hash}`, hash: c.hash,
-      recomputed: createHash("sha256").update(lines).digest("hex"), format: "id|model|asset|made_at|spot|level|hours|p|due_at, one line per check, joined by \\n, SHA-256 hex",
+      recomputed: createHash("sha256").update(lines).digest("hex"),
+      seal: c.seal_tx ? { program: guard.programId()?.toBase58() ?? null, index: Number(c.seal_index), root: c.seal_root, tx: c.seal_tx,
+        recomputedRoot: merkleRoot(rows.map(commitLine)).toString("hex"), rule: "leaf = SHA-256(line); parent = SHA-256(left || right); an odd node pairs with itself" } : null, format: "id|model|asset|made_at|spot|level|hours|p|due_at, one line per check, joined by \\n, SHA-256 hex",
       lines };
   }
   return cached("commits", 60e3, async () => {
-    const rows = await q(`select id, at, n, first_id, last_id, hash, tx, first_due from commits where tx is not null and kind = 'checks' order by id desc limit 50`);
+    const rows = await q(`select id, at, n, first_id, last_id, hash, tx, first_due, seal_index, seal_tx from commits where tx is not null and kind = 'checks' order by id desc limit 50`);
     const [{ n, c }] = await q(`select coalesce(sum(n),0)::int n, count(*)::int c from commits where tx is not null and kind = 'checks'`);
     return { checks: n, commits: c, treasury: chain.treasury(), list: rows };
   });
@@ -2657,17 +2751,41 @@ async function recalFit() {
     out.engine = { fitOn: "first 60% of live checks", testOn: "last 40%, never seen", ...recalScore(fwdEng.filter(r => r.made_at < cut), fwdEng.filter(r => r.made_at >= cut)),
       use: fitPlatt(fwdEng.map(r => ({ p: r.p, y: r.touched ? 1 : 0 }))) };
   }
+  const pools: any = { engine: fwdEng, open: [...backOpen, ...fwdOpen] };
   for (const m of ["engine", "open"] as const) {
     const s = out[m]; if (!s) { RECAL[m] = null; continue; }
-    s.on = s.brierCal < s.brierRaw && Math.abs(s.use.b) < 10;   // used for prices only when it wins on checks it never saw
+    // whichever wins on checks it never saw: Platt scaling or the blend with the base rate; neither if raw wins
+    const platt = s.brierCal < s.brierRaw && Math.abs(s.use.b) < 10, blend = s.brierBlend < s.brierRaw && s.w < 1;
+    s.mode = platt && blend ? (s.brierBlend < s.brierCal ? "blend" : "platt") : blend ? "blend" : platt ? "platt" : null;
+    s.on = Boolean(s.mode);
+    if (s.mode === "blend") s.base = baseTable(pools[m]);
     RECAL[m] = s;
   }
   RECAL_AT = new Date().toISOString();
   cache.delete("quality");
-  console.log("recal", JSON.stringify(Object.fromEntries(Object.entries(out).map(([m, s]: any) => [m, { on: s.on, raw: s.brierRaw.toFixed(4), cal: s.brierCal.toFixed(4), ref: s.brierRef.toFixed(4), a: s.use.a.toFixed(3), b: s.use.b.toFixed(3) }]))));
+  console.log("recal", JSON.stringify(Object.fromEntries(Object.entries(out).map(([m, s]: any) => [m, { on: s.on, mode: s.mode, raw: s.brierRaw.toFixed(4), cal: s.brierCal.toFixed(4), blend: s.brierBlend.toFixed(4), w: s.w, ref: s.brierRef.toFixed(4) }]))));
 }
 let RECAL_AT: string | null = null;
-const recalOn = (m: "engine" | "open") => RECAL[m]?.on ? RECAL[m].use as Platt : null;
+const recalOn = (m: "engine" | "open") => RECAL[m]?.mode === "platt" ? RECAL[m].use as Platt : null;
+/** Base rate of touches by term and distance (1% steps), from scored checks. */
+function baseTable(rows: any[]) {
+  const t: Record<string, { n: number; k: number }> = {};
+  for (const r of rows) { const key = `${r.hours}|${Math.round(Math.abs(r.dist) * 100)}`; const b = t[key] ?? (t[key] = { n: 0, k: 0 }); b.n++; b.k += r.touched ? 1 : 0; }
+  return t;
+}
+/** Blend mode: the model's odds pulled toward the base rate of the nearest term and distance on record. */
+function blendOf(m: "engine" | "open", p: number, dist: number, hours: number) {
+  const s = RECAL[m]; if (s?.mode !== "blend" || !s.base) return null;
+  const terms = [...new Set(Object.keys(s.base).map(k => Number(k.split("|")[0])))];
+  if (!terms.length) return null;
+  const h = terms.reduce((x, y) => Math.abs(Math.log(y / hours)) < Math.abs(Math.log(x / hours)) ? y : x);
+  const d = Math.round(Math.abs(dist) * 100);
+  for (let off = 0; off <= 3; off++) for (const dd of [d - off, d + off]) {
+    const b = s.base[`${h}|${dd}`];
+    if (b && b.n >= 10) return clampP(s.w * p + (1 - s.w) * (b.k + 0.5) / (b.n + 1));
+  }
+  return null;
+}
 setTimeout(() => recalFit().catch(e => console.error("recal", e?.message)), 20e3);
 setInterval(() => recalFit().catch(e => console.error("recal", e?.message)), 6 * 3600e3);
 
@@ -2699,8 +2817,8 @@ async function quality() {
     fwd: { engine: group("fwd", "engine"), open: group("fwd", "open"), pos: group("pos", "engine"),
       posLogged: await q(`select count(*)::int n, min(made_at) first, min(due_at) filter (where touched is null) next from checks where run = 'pos'`).then(r => r[0]).catch(() => null), logged: pend?.n ?? 0, since: pend?.first ?? null, nextDue: pend?.next ?? null },
     method: { levels: QA.levels, every: `${QA.fwdEveryH}h`, back: QA.back, fwdEngine: QA.fwdEngine, fwdOpen: QA.fwdOpen },
-    commits: await q(`select count(*)::int c, coalesce(sum(n),0)::int n, max(id) last, (array_agg(tx order by id desc))[1] tx from commits where tx is not null and kind = 'checks'`).then(r => r[0]).catch(() => null),
-    recal: { at: RECAL_AT, engine: RECAL.engine && { ...RECAL.engine, k: undefined }, open: RECAL.open && { ...RECAL.open, k: undefined } },
+    commits: await q(`select count(*)::int c, coalesce(sum(n),0)::int n, max(id) last, (array_agg(tx order by id desc))[1] tx, count(seal_tx)::int sealed, (array_agg(seal_tx order by id desc) filter (where seal_tx is not null))[1] seal_tx from commits where tx is not null and kind = 'checks'`).then(r => r[0]).catch(() => null),
+    recal: { at: RECAL_AT, engine: RECAL.engine && { ...RECAL.engine, k: undefined, base: undefined }, open: RECAL.open && { ...RECAL.open, k: undefined, base: undefined } },
   };
 }
 
@@ -3042,6 +3160,7 @@ const GUARD_PLAN = [
   { sym: "BTC", dist: 0.05, hours: 24 }, { sym: "BTC", dist: 0.10, hours: 168 },
 ];
 let guardListing = false;
+const GUARD_RESERVE = Number(process.env.GUARD_RESERVE ?? 150);   // mUSDC the program's reserve keeps for paying at the touch
 async function guardList() {
   if (!pool || guardListing) return;
   guardListing = true;
@@ -3055,6 +3174,11 @@ async function guardList() {
       if (!b || b.usdc < MARKET_LIQUIDITY) { chain.topUpBuilder().catch(() => {}); break; }
       try { const dep = await chain.depositLiquidity(m.pda, MARKET_LIQUIDITY); await q(`update markets set liquidity_usdc = $2 where id = $1`, [m.id, MARKET_LIQUIDITY]); console.log("guard seeded", m.pda, dep); }
       catch (e) { console.error("guard seed", (e as Error)?.message); break; }
+    }
+    // the program's reserve pays YES at the touch; keep it at GUARD_RESERVE once the maker can spare it
+    const rsv = await guard.reserve(), mk = await chain.builderStatus().catch(() => null);
+    if (mk && rsv < GUARD_RESERVE / 2 && mk.usdc >= MARKET_LIQUIDITY * 2 + (GUARD_RESERVE - rsv)) {
+      try { console.log("guard reserve", (GUARD_RESERVE - rsv).toFixed(2), await guard.fundReserve(GUARD_RESERVE - rsv)); } catch (e) { console.error("guard reserve", (e as Error)?.message); }
     }
     const open = await q(`select symbol, days from markets where program = 'halley-guard' and settled_at is null and end_at > now() + interval '2 hours'`);
     for (const g of GUARD_PLAN) {

@@ -1,0 +1,21 @@
+{
+ "on-chain program": "програма в мережі",
+ "program": "програма",
+ "Program": "Програма",
+ "Touch record": "Запис дотику",
+ "Touch transaction": "Транзакція дотику",
+ "Listed and resolved by Halley's Solana program from Pyth": "Створено і закрито програмою Halley на Solana за цінами Pyth",
+ "Anyone can record a touch with a Pyth price; the program checks it and resolves the market itself.": "Будь-хто може записати дотик за ціною Pyth; програма перевіряє її і сама закриває ринок.",
+ "Pyth price, checked on chain by Halley's program (no key decides)": "Ціна Pyth, перевірена в мережі програмою Halley (жоден ключ не вирішує)",
+ "open model, listed by Halley's program": "відкрита модель, ринок створила програма Halley",
+ "Get paid now: {0} mUSDC": "Отримати виплату зараз: {0} mUSDC",
+ "The touch is on record on chain. Halley's program buys your YES at 1 mUSDC each now; no wait for the close.": "Дотик записано в мережі. Програма Halley викуповує твої YES по 1 mUSDC вже зараз, без очікування закриття.",
+ "Paid at the touch by the program": "Програма виплатила в момент дотику",
+ "No touch on record yet.": "Дотику ще не записано.",
+ "You hold no YES on this market.": "У тебе немає YES на цьому ринку.",
+ "The program reserve is empty right now. Try again later or claim at the close.": "Резерв програми зараз порожній. Спробуй пізніше або забери виплату після закриття.",
+ "Check it yourself": "Перевір сам",
+ "autopsy: Halley's odds before each": "розбір: шанси Halley перед кожною",
+ "Touch on record at {0} · Pyth time {1} UTC. YES can be paid now from the program's reserve ({2} mUSDC).": "Дотик записано на {0} · час Pyth {1} UTC. YES можна отримати зараз з резерву програми ({2} mUSDC).",
+ "YES holders can be paid now by the program.": "Власникам YES програма може заплатити вже зараз."
+}

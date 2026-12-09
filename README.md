@@ -108,10 +108,12 @@ the engine said 26% on average and 33% of levels were touched (Brier skill −21
 - **Recalibration learned from the record** (Platt scaling, the method Capped uses). A two-number correction of the
   odds is fit on earlier checks and scored only on later checks it never saw: the open model is fit on the replay and
   scored on the live test, the engine on the first 60% of its live checks by time and scored on the last 40%. The
-  correction is used for prices (cover and leverage limits) only when it beats the raw odds there. Today it is on for
-  the open model (Brier 0.2073 → 0.2045 on 1,248 unseen checks; the 95% range of the change, resampling whole rounds,
-  still includes zero) and off for the engine (it made the unseen checks worse). Refit every 6 hours; every check
-  keeps logging the raw odds.
+  correction is used for prices (cover and leverage limits) only when it beats the raw odds there. A second candidate
+  is scored the same way: a blend of the model with the base rate of touches at the same term and distance, its
+  weight chosen on the earlier checks. Whichever wins on unseen checks is used; neither if the raw odds win. Today the
+  open model uses the blend (Brier 0.1835 raw → 0.1802 Platt → 0.1790 blend, 50% model) and the engine keeps its raw
+  odds (both corrections made its unseen checks worse). Refit every 6 hours; every check keeps logging the raw odds.
+  The scores are live on https://halley.live/judge.
 - **Pre-registered on Solana.** Within minutes of each round, the new live checks are written one per line, hashed
   with SHA-256, and the hash goes on Solana in a memo transaction from the treasury, before any of them can be scored.
   `/api/commits/<id>` returns the exact lines: hash them and compare with the memo on Solscan.
@@ -211,12 +213,24 @@ BTC, 1 day and 1 week) are listed, touched and resolved by the program from **Py
 - `seal_odds`: writes the Merkle root of each batch of forecasts into a numbered account, in order, before the outcome.
 - `upsert_feed`, `set_config`: per-feed limits (max age, max confidence) and a pause switch.
 
-Tests: 25 rule tests on the host (price parsing, staleness, confidence, crossing, settlement and grace) and 16
+Tests: 25 rule tests on the host (price parsing, staleness, confidence, crossing, settlement and grace) and 24
 end-to-end tests in LiteSVM against the real pm-AMM and Metaplex binaries dumped from devnet: listing, refusals
 (fake price account, stale or partial price, wide confidence, a line already crossed, wrong keeper, paused), touches from
-anyone and none outside the window, YES and NO resolution, pay at the touch and claim at expiry, the reserve cap, sealed odds in order.
+anyone and none outside the window, YES and NO resolution, pay at the touch and claim at expiry, the reserve cap, sealed odds in order,
+and the rights: only the admin changes the config, registers feeds or withdraws the reserve, only the keeper lists and
+seals, a new keeper replaces the old one, an inactive feed lists nothing, a touch counts at Pyth's publish time.
 Devnet now deploys only SBPF v3 programs (SIMD-0500), so CI tests the SBPF v0 build of the source in LiteSVM 0.6 and
 releases the SBPF v3 build of the same source. Rule logic adapted from Strike (MIT), see THIRD_PARTY_NOTICES.
+
+On the site: program markets carry a "program" badge with links to the program, the market and its Touch record. Once
+the program has a touch on record, a YES holder sees **Get paid now** and sells YES to the reserve in one signature
+(Halley pays the network fee). Every hour the Merkle root of the new forecasts goes into a numbered Seal account of the
+program, next to the memo; `/api/commits/<id>` returns the lines, their SHA-256 and the recomputed root. `/api/guard`
+reports whether the program on chain is byte for byte the CI release.
+
+**For judges: https://halley.live/judge** puts every claim next to the place to check it: the program and its build
+hash, the Pyth prices it reads, its markets, the sealed forecasts, live accuracy and the recalibration chosen out of
+sample, Phoenix liquidations and the autopsy of each (the odds Halley had sealed before it).
 
 ## How Halley earns
 
@@ -255,7 +269,9 @@ used as live examples), Pacifica testnet (`test-api.pacifica.fi`, positions, mar
 (`api.hyperliquid.xyz/info`, clearinghouse state and mids; trading on `api.hyperliquid-testnet.xyz`). A Solana wallet is read on Phoenix, Jupiter and Pacifica at once. Where Phoenix gives no
 liquidation price, Halley computes it from the venue's maintenance tiers; on live positions the two agree within 0.05%.
 The live examples on the home page include active Phoenix traders, and the proof page shows Phoenix liquidations as
-they happen (`/api/phoenix/liquidations`).
+they happen (`/api/phoenix/liquidations`). The autopsy (`/api/phoenix/autopsy`) groups each liquidation cascade and
+finds the live forecast Halley made in the day before for a level the price crossed on the way, with the sealed batch
+that holds it: the odds were on record before the liquidation.
 
 ## Act on Pacifica (testnet)
 

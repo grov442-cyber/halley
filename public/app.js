@@ -438,7 +438,7 @@ const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const MERR = { sign_in: 'Connect a wallet first.', market_limit: 'You opened 5 markets today. Try again tomorrow.', market_limit_global: 'Daily market limit reached. Try again tomorrow.',
   maker_needs_sol: 'The market maker is refilling devnet SOL. Try again in a few minutes.', maker_needs_usdc: 'The market maker is refilling test USDC. Try again in a minute.',
   chain_not_configured: 'Markets are not switched on yet.', market_closed: 'This market is closed.', touched: 'The level is already touched: cover is no longer sold on this market.', closing: 'The market closes in a few minutes: new buys are off.', bad_amount: 'Amount between 0.1 and 500 mUSDC.', expired: 'Took too long. Try again.',
-  tx_failed: 'The transaction failed on chain. Try again.', price_moved: 'The price moved. Try again.', insufficient_funds: 'Not enough test funds. Use Get test mUSDC in the wallet menu.', faucet_wait: 'Test funds: one claim per hour. Try a bit later.', not_resolved: 'Not settled yet.' };
+  tx_failed: 'The transaction failed on chain. Try again.', price_moved: 'The price moved. Try again.', insufficient_funds: 'Not enough test funds. Use Get test mUSDC in the wallet menu.', faucet_wait: 'Test funds: one claim per hour. Try a bit later.', not_resolved: 'Not settled yet.', not_touched: 'No touch on record yet.', no_yes: 'You hold no YES on this market.', reserve_empty: 'The program reserve is empty right now. Try again later or claim at the close.' };
 const mErr = e => MERR[e.code] || ERR[e.code] || errText(e);
 MERR.cover_full = 'You already hold cover for this position\'s full margin.';
 const overCover = d => { const a = $('#mkAmt'); if (a && d?.maxAmount) a.value = d.maxAmount.toFixed(2); return `This policy covers ${(+d?.coverUsdc || 0).toFixed(2)} mUSDC of margin. Up to ${(+d?.maxAmount || 0).toFixed(2)} mUSDC more fits: the amount is set to that.`; };
@@ -516,7 +516,7 @@ async function loadLive() {
     $('#liveRows').innerHTML = LIVE.length ? LIVE.map(m => {
       const crowd = m.outcome ? `<span class="st-${m.outcome}">${m.outcome.toUpperCase()}</span>` : m.crowd != null ? pct(m.crowd) : '—';
       const delta = m.crowd != null && !m.outcome ? m.crowd - m.fair : null;
-      return `<tr data-pda="${m.pda}"><td><div class="tk">${av(m.symbol, m.mint)}<span>${m.kind === 'touch' ? '<span class="tag pol">policy</span> ' : ''}${esc(m.question)}</span></div></td>
+      return `<tr data-pda="${m.pda}"><td><div class="tk">${av(m.symbol, m.mint)}<span>${m.program ? '<span class="tag tag-prog" title="Listed and resolved by Halley\'s Solana program from Pyth">program</span>' : m.kind === 'touch' ? '<span class="tag pol">policy</span> ' : ''}${esc(m.question)}</span></div></td>
         <td class="r num">${pct(m.fair)}</td><td class="r num">${crowd}${delta != null && Math.abs(delta) >= .005 ? ` <small class="${delta > 0 ? 'up' : 'dn'}">${delta > 0 ? '+' : '−'}${Math.abs(delta * 100).toFixed(1)}</small>` : ''}</td>
         <td class="r num hide-m">${m.poolLiquidity != null ? Math.round(m.poolLiquidity).toLocaleString('en') : Math.round(m.liquidity)}</td><td class="r num">${m.outcome ? 'settled' : left(m.endAt)}</td></tr>`;
     }).join('') : `<tr><td colspan="5" class="t3">${liveTab === 'settled' ? 'Nothing settled yet. The first markets close on their dates.' : 'No policies yet. Check a trade above and insure it.'}</td></tr>`;
@@ -554,20 +554,28 @@ function renderMV() {
   const pos = BAL?.positions?.find(p => p.pda === m.pda);
   const facts = [
     ['Spot when opened', fmtPx(m.spot)], m.kind === 'touch' ? ['Pays if price touches', `${fmtPx(m.strike)} (${m.dir})`] : ['Level', `${m.dir} ${fmtPx(m.strike)}`],
-    m.position ? ['Insured position', `${m.position.side} ${m.position.leverage}× from ${fmtPx(m.position.entry)}`] : null,
-    ['Priced by', m.source === 'engine' ? 'Halley engine' : 'open model on CoinGecko history'],
+    m.position?.side ? ['Insured position', `${m.position.side} ${m.position.leverage}× from ${fmtPx(m.position.entry)}`] : null,
+    ['Priced by', m.source === 'engine' ? 'Halley engine' : m.program ? 'open model, listed by Halley\'s program' : 'open model on CoinGecko history'],
     m.coverage80 != null ? ['80% range held on history', pct(m.coverage80)] : null,
-    m.outcome ? [m.kind === 'touch' ? (m.dir === 'below' ? 'Lowest CoinGecko price' : 'Highest CoinGecko price') : 'CoinGecko price at close', fmtPx(m.settlePrice) + (m.settleProof?.at ? ` · ${m.settleProof.from ?? ''} ${new Date(m.settleProof.at).toUTCString().slice(17, 22)} UTC` : '')] : ['Settles on', m.kind === 'touch' ? 'CoinGecko low/high over the period' : 'CoinGecko price at close'],
+    m.program ? ['Settles on', 'Pyth price, checked on chain by Halley\'s program (no key decides)'] : m.outcome ? [m.kind === 'touch' ? (m.dir === 'below' ? 'Lowest CoinGecko price' : 'Highest CoinGecko price') : 'CoinGecko price at close', fmtPx(m.settlePrice) + (m.settleProof?.at ? ` · ${m.settleProof.from ?? ''} ${new Date(m.settleProof.at).toUTCString().slice(17, 22)} UTC` : '')] : ['Settles on', m.kind === 'touch' ? 'CoinGecko low/high over the period' : 'CoinGecko price at close'],
     m.touchedAt ? ['Level touched', `${fmtPx(m.touchPrice)} · ${new Date(m.touchedAt).toUTCString().slice(5, 22)} UTC`] : null,
     ['Trades through Halley', String(m.trades ?? 0)],
     m.exit?.length > 1 ? ['Sell 10 YES now → near the close', `${m.exit[0].usdc.toFixed(2)} → ${m.exit[m.exit.length - 1].usdc.toFixed(2)} mUSDC`] : null,
     pos ? ['Your position', `${pos.yes ? pos.yes.toFixed(2) + ' YES' : ''}${pos.yes && pos.no ? ' · ' : ''}${pos.no ? pos.no.toFixed(2) + ' NO' : ''}`] : null,
   ].filter(Boolean);
-  $('#mkFacts').innerHTML = facts.map(([k, v]) => `<div><span>${esc(k)}</span><span class="num">${esc(v)}</span></div>`).join('')
+  const sc = (a, kind = 'account') => `https://solscan.io/${kind}/${a}?cluster=devnet`;
+  const prog = m.program ? `<div class="mk-prog"><span class="tag tag-prog">on-chain program</span>
+      <a href="${sc(m.program.id)}" target="_blank" rel="noopener">Program</a> · <a href="${sc(m.program.touchAccount)}" target="_blank" rel="noopener">Touch record</a>${m.program.touchTx ? ` · <a href="${sc(m.program.touchTx, 'tx')}" target="_blank" rel="noopener">Touch transaction</a>` : ''}
+      <div class="t3">${m.onchain?.touched ? `Touch on record at ${esc(fmtPx(m.onchain.touchPrice))}${m.onchain.touchPublishTs ? ' · Pyth time ' + new Date(m.onchain.touchPublishTs * 1000).toUTCString().slice(17, 22) + ' UTC' : ''}. YES can be paid now from the program's reserve (${Math.floor(m.onchain.reserve ?? 0)} mUSDC).` : 'Anyone can record a touch with a Pyth price; the program checks it and resolves the market itself.'}</div></div>` : '';
+  $('#mkFacts').innerHTML = prog + facts.map(([k, v]) => `<div><span>${esc(k)}</span><span class="num">${esc(v)}</span></div>`).join('')
     + (m.exit?.length > 1 ? `<div class="mk-exit t3"><p>Exit clock: the pool thins as the close nears, so the same YES sells for less even at the same price. mUSDC for 10 YES:</p><div class="mk-exit-r">${m.exit.map((e, i) => `<div><div>${i === m.exit.length - 1 ? 'last 10 min' : e.inMin ? 'in ' + Math.round(e.inMin / 60) + ' h' : 'now'}</div><div class="num">${e.usdc.toFixed(2)}</div></div>`).join('')}</div></div>` : '');
   const win = m.outcome && pos && (m.outcome === 'yes' ? pos.yes : pos.no) > 0;
-  $('#mkTrade').innerHTML = touched
-    ? `<div class="t3 mk-q">The level was touched at ${esc(fmtPx(m.touchPrice))}. YES pays at the close; cover is no longer sold on this market.</div>`
+  const payable = m.program && m.onchain?.touched && m.onchain.outcome === 'open' && pos?.yes > 0;
+  $('#mkTrade').innerHTML = payable
+    ? `<button class="btn btn-acc btn-lg" id="payNow" style="width:100%">Get paid now: ${Math.min(pos.yes, m.onchain.reserve ?? 0).toFixed(2)} mUSDC</button>
+       <div class="t3 mk-q" id="mkQuote">The touch is on record on chain. Halley's program buys your YES at 1 mUSDC each now; no wait for the close.</div>`
+    : touched
+    ? `<div class="t3 mk-q">The level was touched at ${esc(fmtPx(m.touchPrice))}. ${m.program ? 'YES holders can be paid now by the program.' : 'YES pays at the close;'} Cover is no longer sold on this market.</div>`
     : closed
     ? (win ? `<button class="btn btn-acc btn-lg" id="claim" style="width:100%">Claim ${(m.outcome === 'yes' ? pos.yes : pos.no).toFixed(2)} mUSDC</button>` : `<div class="t3 mk-q">${m.outcome ? 'This market is settled.' : 'Closed. Settling on the CoinGecko price.'}</div>`)
     : `<label class="amt"><span>Amount</span><input id="mkAmt" type="number" min="1" max="500" step="1" value="10" inputmode="decimal"><span class="t3">mUSDC</span></label>
@@ -576,20 +584,21 @@ function renderMV() {
   $('#buyYes') && ($('#buyYes').onclick = () => trade('buyYes'));
   $('#buyNo') && ($('#buyNo').onclick = () => trade('buyNo'));
   $('#claim') && ($('#claim').onclick = () => trade('claim'));
+  $('#payNow') && ($('#payNow').onclick = () => trade('payNow'));
   $('#mkScan').href = `https://solscan.io/account/${m.pda}?cluster=devnet`;
   $('#mkBlink').onclick = () => { navigator.clipboard?.writeText(blinkUrl(m.pda)); toast('Blink copied: trade it from X, Telegram or Discord'); };
   $('#mkErr').classList.add('hidden');
 }
 async function trade(action) {
   if (!S.me) { mClose(); return openModal(); }
-  const amount = Number($('#mkAmt')?.value || 0), btn = $(action === 'claim' ? '#claim' : '#' + action);
+  const amount = Number($('#mkAmt')?.value || 0), btn = $('#' + action);
   const was = btn.textContent; btn.disabled = true; btn.textContent = 'Signing…';
   try {
     const prep = await api('/api/trade', { method: 'POST', body: JSON.stringify({ pda: MV.pda, action, amount }) });
-    if (prep.summary?.out) $('#mkQuote').textContent = `≈ ${prep.summary.out.toFixed(2)} ${action === 'buyYes' ? 'YES' : 'NO'} for ${amount} mUSDC (fee ${prep.summary.fee.toFixed(2)})`;
+    if (prep.summary?.out && action !== 'payNow') $('#mkQuote').textContent = `≈ ${prep.summary.out.toFixed(2)} ${action === 'buyYes' ? 'YES' : 'NO'} for ${amount} mUSDC (fee ${prep.summary.fee.toFixed(2)})`;
     btn.textContent = 'Sending…';
     const r = await signAndSend(prep);
-    toast(action === 'claim' ? 'Winnings claimed' : 'Done. Position updated');
+    toast(action === 'claim' ? 'Winnings claimed' : action === 'payNow' ? 'Paid at the touch by the program' : 'Done. Position updated');
     await refreshBal(); MV = await api('/api/market?pda=' + MV.pda); renderMV(); loadLive(); loadAccount();
     const q = $('#mkQuote'); if (q) q.innerHTML = `<a href="https://solscan.io/tx/${r.signature}?cluster=devnet" target="_blank" rel="noopener">View transaction</a>`;
   } catch (e) {
@@ -1476,7 +1485,7 @@ function renderProfile() {
     const [q, k, r] = await Promise.all([api('/api/quality').catch(() => null), api('/api/keeper').catch(() => null), api('/api/revenue').catch(() => null)]);
     if (q?.commits?.c) {
       const c = q.commits;
-      set('pfSeal', n(c.n), `<b>${c.c}</b> seals · last <a href="https://solscan.io/tx/${esc(c.tx)}?cluster=devnet" target="_blank" rel="noopener">on Solscan</a> · <a href="/api/commits/${c.last}" target="_blank" rel="noopener">check the hash</a>`);
+      set('pfSeal', n(c.n), `<b>${c.c}</b> seals · last <a href="https://solscan.io/tx/${esc(c.tx)}?cluster=devnet" target="_blank" rel="noopener">on Solscan</a> · <a href="/api/commits/${c.last}" target="_blank" rel="noopener">check the hash</a>${c.sealed ? ` · <b>${c.sealed}</b> in Halley's program <a href="https://solscan.io/tx/${esc(c.seal_tx)}?cluster=devnet" target="_blank" rel="noopener">last seal</a>` : ''}`);
     }
     const pl = q?.fwd?.posLogged, pr = q?.fwd?.pos?.all;
     if (pr?.n) set('pfPos', n(pr.n), bars(pr.said, pr.happened) + `<div>${n(pl?.n ?? pr.n)} positions logged</div>`);
@@ -1504,7 +1513,7 @@ function renderProfile() {
     }
     if (ph?.liquidations) {
       const d1 = ph.liquidations.filter(x => Date.now() - new Date(x.time) < 864e5), last = ph.liquidations[0];
-      set('pfPhx', n(d1.length), last ? `SOL liquidations in 24 h · last <b>$${Number(last.price).toFixed(2)}</b> · <a href="https://solscan.io/tx/${esc(last.sig)}" target="_blank" rel="noopener">tx</a>` : 'SOL liquidations in 24 h');
+      set('pfPhx', n(d1.length), (last ? `SOL liquidations in 24 h · last <b>$${Number(last.price).toFixed(2)}</b> · <a href="https://solscan.io/tx/${esc(last.sig)}" target="_blank" rel="noopener">tx</a>` : 'SOL liquidations in 24 h') + ` · <a href="/judge#autopsy">autopsy: Halley's odds before each</a>`);
     }
     const o = r?.outside;
     if (o) set('pfOut', n(o.wallets), `wallets · <b>${n(o.trades)}</b> trades · <b>${n(o.claims)}</b> claims · ${n(o.ourWallets)} of ours left out`);

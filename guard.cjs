@@ -7,7 +7,7 @@ const {
   Keypair, PublicKey, Transaction, TransactionInstruction, SystemProgram, SYSVAR_RENT_PUBKEY, SYSVAR_CLOCK_PUBKEY,
   ComputeBudgetProgram, LAMPORTS_PER_SOL,
 } = require("@solana/web3.js");
-const { getAssociatedTokenAddressSync, createAssociatedTokenAccountIdempotentInstruction, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID } = require("@solana/spl-token");
+const { getAssociatedTokenAddressSync, createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID } = require("@solana/spl-token");
 const chain = require("./chain.cjs");
 
 const LOADER = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
@@ -61,7 +61,7 @@ async function send(ixs, signers, cu = 0) {
 }
 
 /* ---------------- deploy ---------------- */
-let deploying = null, lastDeploy = null;
+let deploying = null, lastDeploy = null, releaseInfo = null;
 async function fetchBuild() {
   const [so, sha] = await Promise.all([
     fetch(RELEASE + "halley.so", { redirect: "follow", headers: { "user-agent": "halley.live" }, signal: AbortSignal.timeout(60000) }).then(r => { if (!r.ok) console.error("guard build fetch", r.status); return r.ok ? r.arrayBuffer() : null; }),
@@ -81,6 +81,12 @@ async function status() {
   const out = { configured: true, network: "devnet", programId: prog.toBase58(), deployed: Boolean(pi?.executable), programData: programData.toBase58(),
     deployedBytes: pd ? pd.data.length - 45 : 0, builderSol: bal / LAMPORTS_PER_SOL, lastDeploy };
   if (pd) out.deployedSha = crypto.createHash("sha256").update(trimSo(pd.data.subarray(45))).digest("hex");
+  // compare with the CI release: the loader pads program data with zeros, so both sides are compared without them
+  if (!releaseInfo || Date.now() - releaseInfo.at > 600e3) {
+    const b = await fetchBuild().catch(() => null);
+    if (b) releaseInfo = { at: Date.now(), sha: b.sha, trimmedSha: crypto.createHash("sha256").update(trimSo(b.so)).digest("hex") };
+  }
+  if (releaseInfo) { out.releaseSha = releaseInfo.sha; out.matchesRelease = out.deployedSha === releaseInfo.trimmedSha; }
   return out;
 }
 const trimSo = (b) => { let e = b.length; while (e > 0 && b[e - 1] === 0) e--; return b.subarray(0, e); };
@@ -272,20 +278,21 @@ async function sealOdds(index, root, count, firstTs, lastTs) {
     Buffer.concat([u64(index), root, u32(count), i64(firstTs), i64(lastTs)]))], [kp]);
 }
 /** Unsigned transaction for the user's wallet: sell YES to the reserve at 1 USDC each after a touch. */
-async function buildPayAtTouch(user, m, amount) {
+async function buildPayAtTouch(user, m, amount, { sponsor = false } = {}) {
   const u = new PublicKey(user), mk = new PublicKey(m), mint = new PublicKey(chain.USDC_MINT);
+  const payer = sponsor && chain.keypair() ? chain.keypair().publicKey : u;
   const t = await touch(m);
   const yes = new PublicKey(t.yesMint), auth = AUTH();
   const raw = Math.floor(amount * 1e6);
   const tx = new Transaction().add(
-    createAssociatedTokenAccountIdempotentInstruction(u, getAssociatedTokenAddressSync(mint, u), u, mint),
+    createAssociatedTokenAccountIdempotentInstruction(payer, getAssociatedTokenAddressSync(mint, u), u, mint),
     ix("pay_at_touch", [key(u, true, true), key(CONFIG(), false, true), key(touchPda(mk), false, true), key(auth), key(mint), key(yes),
       key(getAssociatedTokenAddressSync(yes, u), false, true), key(getAssociatedTokenAddressSync(yes, auth, true), false, true),
       key(getAssociatedTokenAddressSync(mint, u), false, true), key(getAssociatedTokenAddressSync(mint, auth, true), false, true),
       key(TOKEN_PROGRAM_ID), key(ASSOCIATED_TOKEN_PROGRAM_ID), key(SystemProgram.programId)], u64(raw)));
   const { blockhash } = await conn().getLatestBlockhash("confirmed");
-  tx.recentBlockhash = blockhash; tx.feePayer = u;
-  return { tx: tx.serialize({ requireAllSignatures: false }).toString("base64"), amount: raw / 1e6 };
+  tx.recentBlockhash = blockhash; tx.feePayer = payer;
+  return { tx: tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64"), message: tx.serializeMessage().toString("base64"), amount: raw / 1e6 };
 }
 async function vaultClaim(m) {
   const kp = chain.keypair(), mk = new PublicKey(m), mint = new PublicKey(chain.USDC_MINT), auth = AUTH();
@@ -302,9 +309,18 @@ async function config() {
   const a = await conn().getAccountInfo(CONFIG());
   return a ? readConfig(a.data) : null;
 }
+/** Moves mUSDC from the maker into the program's reserve (the authority PDA's account), which pays YES at the touch. */
+async function fundReserve(amount) {
+  const kp = chain.keypair(), mint = new PublicKey(chain.USDC_MINT), auth = AUTH();
+  const raw = BigInt(Math.floor(amount * 1e6));
+  return send([
+    createAssociatedTokenAccountIdempotentInstruction(kp.publicKey, getAssociatedTokenAddressSync(mint, auth, true), auth, mint),
+    createTransferInstruction(getAssociatedTokenAddressSync(mint, kp.publicKey), getAssociatedTokenAddressSync(mint, auth, true), kp.publicKey, raw),
+  ], [kp]);
+}
 async function reserve() {
   try { const b = await conn().getTokenAccountBalance(getAssociatedTokenAddressSync(new PublicKey(chain.USDC_MINT), AUTH(), true)); return Number(b.value.uiAmount) || 0; } catch { return 0; }
 }
 
-module.exports = { programId, status, deploy, setup, createTouchMarket, recordTouch, resolve, sealOdds, buildPayAtTouch, vaultClaim, touch, config, reserve, readPrice, FEEDS,
+module.exports = { fundReserve, programId, status, deploy, setup, createTouchMarket, recordTouch, resolve, sealOdds, buildPayAtTouch, vaultClaim, touch, config, reserve, readPrice, FEEDS,
   authority: () => AUTH().toBase58(), touchPda: (m) => touchPda(new PublicKey(m)).toBase58() };

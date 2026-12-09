@@ -973,3 +973,6 @@ body.app .tbl table{min-width:0}
 @media (max-width:480px){.ck-pay{grid-template-columns:1fr}}
 .mk-facts .mk-exit{display:block;font-size:12px;line-height:1.5;padding-top:8px;border:0}
 .mk-exit p{margin:0 0 6px}.mk-exit-r{display:flex;flex-wrap:wrap;gap:6px 14px}.mk-exit-r>div{display:flex;flex-direction:column;gap:1px}.mk-exit-r .num{color:var(--t1,inherit);font-size:13px}
+.mk-facts .mk-prog{display:block;font-size:12.5px;line-height:1.55;padding:0 0 10px;border:0}
+.mk-prog a{color:var(--acc,inherit)}.mk-prog .t3{margin-top:4px}
+.tag-prog{background:color-mix(in srgb,var(--acc,#7c5cff) 16%,transparent);color:var(--acc,#7c5cff);margin-right:6px;height:20px;font-size:11px}

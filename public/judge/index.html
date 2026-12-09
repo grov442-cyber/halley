@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halley · for judges: check it yourself</title>
+<meta name="description" content="Everything Halley claims, with the link to check it: its own Solana program, Pyth-resolved markets, sealed forecasts, live accuracy, Phoenix.">
+<link rel="icon" href="/favicon.svg">
+<style>
+:root{--bg:#0d0e10;--bg2:#15171a;--bg3:#1d2024;--ink:#eceef0;--ink2:#a7adb4;--ink3:#727982;--acc:#ff6b3d;--ok:#4fc28b;--bad:#e5626a;--line:#262a2f}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
+.w{max-width:1040px;margin:0 auto;padding:32px 20px 80px}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:28px}
+.logo{font-weight:700;font-size:18px;color:var(--ink)}.logo b{color:var(--acc)}
+h1{font-size:30px;line-height:1.2;margin:0 0 8px}h2{font-size:19px;margin:0 0 4px}
+.lead{color:var(--ink2);max-width:760px;margin:0 0 24px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.card{background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:18px}
+.card.wide{grid-column:1/-1}
+.n{font:600 12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink3);letter-spacing:.04em;margin-bottom:6px}
+.big{font:600 28px ui-monospace,SFMono-Regular,Menlo,monospace;margin:6px 0}
+.t2{color:var(--ink2)}.t3{color:var(--ink3);font-size:13px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;word-break:break-all}
+.ok{color:var(--ok)}.bad{color:var(--bad)}
+table{width:100%;border-collapse:collapse;font-size:13.5px}th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--ink3);font-weight:500;font-size:12px}
+.kv{display:grid;grid-template-columns:160px 1fr;gap:4px 12px;font-size:13.5px}.kv span:nth-child(odd){color:var(--ink3)}
+pre{background:var(--bg3);border-radius:10px;padding:12px;overflow:auto;font-size:12.5px;margin:8px 0 0}
+.pill{display:inline-block;padding:1px 8px;border-radius:99px;background:var(--bg3);font-size:12px;color:var(--ink2)}
+.sec{margin-top:34px}
+</style>
+</head>
+<body>
+<div class="w">
+  <header><a class="logo" href="/"><b>●</b> Halley</a><a href="/">Open the app →</a></header>
+  <h1>Check it yourself</h1>
+  <p class="lead">Every claim Halley makes, with the place to verify it. Numbers on this page are live: they load from Halley's public API and from Solana devnet when you open it. Solana devnet, test funds only.</p>
+
+  <div class="sec"><h2>1 · Halley's own Solana program</h2><p class="t3">Anchor, built and tested in CI; the server deploys exactly the released binary and checks its hash against the chain.</p></div>
+  <div class="grid">
+    <div class="card"><div class="n">PROGRAM</div><div class="kv" id="prog"><span>Status</span><span>loading…</span></div></div>
+    <div class="card"><div class="n">PYTH PRICES THE PROGRAM READS</div><table id="feeds"><tr><td class="t3">loading…</td></tr></table></div>
+    <div class="card"><div class="n">TESTS</div><div class="big">49</div><div class="t2">25 rule tests (price parsing, staleness, confidence, crossing, settlement, grace) and 24 end-to-end tests in LiteSVM against the real pm-AMM and Metaplex binaries dumped from devnet.</div><div class="t3" style="margin-top:8px">Devnet deploys only SBPF v3 (SIMD-0500): CI tests the v0 build of the source in LiteSVM 0.6 and releases the v3 build of the same source. <a href="https://github.com/grov442-cyber/halley/tree/main/programs/halley" target="_blank" rel="noopener">Source</a> · <a href="https://github.com/grov442-cyber/halley/actions" target="_blank" rel="noopener">CI runs</a></div></div>
+  </div>
+
+  <div class="sec"><h2>2 · Markets no key resolves</h2><p class="t3">Listed on pm-AMM by the program; its PDA is the only resolver. Anyone can record a touch with a verified Pyth price. After a touch, YES holders can be paid at once from the program's reserve.</p></div>
+  <div class="card wide"><table id="gm"><tr><td class="t3">loading…</td></tr></table></div>
+
+  <div class="sec"><h2>3 · Odds on record before the outcome</h2><p class="t3">Every hour the new live forecasts are hashed. The hash goes into a Solana memo, and the Merkle root of the same lines into a numbered Seal account of Halley's program. Fetch the lines, hash them, compare.</p></div>
+  <div class="grid">
+    <div class="card"><div class="n">SEALED FORECASTS</div><div class="big" id="sealN">—</div><div class="t2" id="sealT">—</div></div>
+    <div class="card"><div class="n">VERIFY ONE BATCH</div><pre id="sealCmd">loading…</pre></div>
+  </div>
+
+  <div class="sec"><h2>4 · How accurate are the odds?</h2><p class="t3">Live forecasts scored against what the price did. Lower Brier is better. The reference is the plain base rate for the same distance and term, so beating it means the model adds something.</p></div>
+  <div class="grid" id="acc"><div class="card t3">loading…</div></div>
+
+  <div class="sec"><h2>5 · Phoenix, live</h2><p class="t3">Positions read from Phoenix's public API (mainnet, no key) with their liquidation price; ours matches Phoenix's margin model within 0.05%. These are the latest fills Phoenix marks as liquidations.</p></div>
+  <div class="card wide"><table id="phx"><tr><td class="t3">loading…</td></tr></table></div>
+  <div class="sec" id="autopsy"><h2>Autopsy: what Halley said before each Phoenix liquidation</h2><p class="t3">For each liquidation event, the live forecast Halley made in the day before for a level the price crossed on its way there, with the batch that put it on record before the outcome. Not hindsight: the odds were sealed first.</p></div>
+  <div class="card wide"><table id="aut"><tr><td class="t3">loading…</td></tr></table></div>
+
+  <div class="sec"><h2>6 · Settled policies</h2></div>
+  <div class="grid">
+    <div class="card"><div class="n">TRACK RECORD</div><div class="big" id="recN">—</div><div class="t2" id="recT">—</div><div class="t3" style="margin-top:8px"><a href="/#record">Each settled market with its price source and resolve transaction</a></div></div>
+    <div class="card"><div class="n">RAW API</div><div class="t2 mono"><a href="/api/guard">/api/guard</a><br><a href="/api/markets">/api/markets</a><br><a href="/api/quality">/api/quality</a><br><a href="/api/commits">/api/commits</a><br><a href="/api/phoenix/liquidations">/api/phoenix/liquidations</a><br><a href="/api/record">/api/record</a></div></div>
+  </div>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const sc = (a, k = 'account') => `https://solscan.io/${k}/${a}?cluster=devnet`;
+const lnk = (href, t) => `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(t)}</a>`;
+const short = a => a ? a.slice(0, 4) + '…' + a.slice(-4) : '—';
+const px = v => v == null ? '—' : v >= 1000 ? '$' + Math.round(v).toLocaleString('en') : '$' + Number(v).toPrecision(5);
+const get = u => fetch(u).then(r => r.ok ? r.json() : null).catch(() => null);
+const ago = t => { const s = (Date.now() - new Date(t)) / 1e3; return s < 90 ? Math.round(s) + ' s ago' : s < 5400 ? Math.round(s / 60) + ' min ago' : Math.round(s / 3600) + ' h ago'; };
+
+get('/api/guard').then(g => {
+  if (!g) return;
+  const c = g.config || {};
+  $('#prog').innerHTML = [
+    ['Program id', g.programId ? lnk(sc(g.programId), g.programId) : '—'],
+    ['Deployed', g.deployed ? `<span class="ok">yes</span> · ${Math.round((g.deployedBytes || 0) / 1024)} KB` : '<span class="bad">no</span>'],
+    ['CI release sha256', g.releaseSha ? `<span class="mono">${esc(g.releaseSha.slice(0, 16))}…</span>` : '—'],
+    ['On chain = release', g.matchesRelease ? '<span class="ok">yes, byte for byte</span> <span class="t3">(zero padding aside)</span>' : g.matchesRelease === false ? '<span class="bad">no</span>' : '—'],
+    ['Markets listed', c.markets ?? '—'], ['Touches recorded', c.touches ?? '—'], ['Paid at the touch', c.payouts != null ? `${c.payouts} (${(c.paidOut || 0).toFixed(2)} mUSDC)` : '—'],
+    ['Forecast seals', c.seals ?? '—'], ['Reserve', (g.reserveUsdc ?? 0).toFixed(2) + ' mUSDC'], ['Grace before NO', c.graceSecs ? c.graceSecs / 60 + ' min' : '—'],
+    ['Resolver PDA', g.authority ? lnk(sc(g.authority), short(g.authority)) : '—'],
+  ].map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
+  const f = g.feeds || {};
+  $('#feeds').innerHTML = '<tr><th>Feed</th><th>Price</th><th>± conf</th><th>Pyth time</th></tr>' + Object.entries(f).map(([s, p]) => p ? `<tr><td>${s}/USD</td><td class="mono">${px(p.price)}</td><td class="mono">${p.conf.toPrecision(3)}</td><td>${lnk(sc(p.account), ago(p.publishTime * 1000))}</td></tr>` : '').join('');
+});
+
+get('/api/markets').then(d => {
+  const L = (Array.isArray(d) ? d : d?.markets || []).filter(m => m.program);
+  $('#gm').innerHTML = L.length ? '<tr><th>Market</th><th>Line</th><th>Closes</th><th>State</th><th>Pool</th><th>On chain</th></tr>' + L.map(m => `<tr>
+    <td><a href="/m/${esc(m.pda)}">${esc(m.question)}</a></td><td class="mono">${px(m.strike)}</td><td>${new Date(m.endAt).toUTCString().slice(5, 22)} UTC</td>
+    <td>${m.outcome ? '<b>' + esc(m.outcome.toUpperCase()) + '</b>' : m.touchedAt ? '<span class="ok">touched</span>' : 'live'}</td>
+    <td class="mono">${Math.round(m.poolLiquidity ?? m.liquidity ?? 0)}</td>
+    <td>${lnk(sc(m.pda), 'market')} · ${lnk(sc(m.program.touchAccount), 'touch record')}${m.program.touchTx ? ' · ' + lnk(sc(m.program.touchTx, 'tx'), 'touch tx') : ''}</td></tr>`).join('') : '<tr><td class="t3">No live program markets right now.</td></tr>';
+});
+
+get('/api/quality').then(q => {
+  if (!q) return;
+  const c = q.commits;
+  if (c) {
+    $('#sealN').textContent = c.n.toLocaleString('en');
+    $('#sealT').innerHTML = `forecasts in ${c.c} batches · ${lnk(sc(c.tx, 'tx'), 'latest memo')}${c.sealed ? ` · ${c.sealed} in the program, ${lnk(sc(c.seal_tx, 'tx'), 'latest seal')}` : ''}`;
+    $('#sealCmd').textContent = `curl -s https://halley.live/api/commits/${c.last} \\\n  | jq '{memo, hash, recomputed, seal}'\n\n# hash = SHA-256 of the lines, as sent in the memo\n# recomputed = the same, computed now from the lines\n# seal.root / seal.recomputedRoot = Merkle root in\n# the program's Seal account, and recomputed`;
+  }
+  const box = (t, s, note) => s ? `<div class="card"><div class="n">${t}</div><div class="big">${s.brier.toFixed(3)}</div><div class="t2">Brier on ${s.n.toLocaleString('en')} scored forecasts · reference ${s.refBrier.toFixed(3)} · <span class="${s.brier < s.refBrier ? 'ok' : 'bad'}">${s.brier < s.refBrier ? 'beats' : 'behind'} the reference</span></div><div class="t3" style="margin-top:6px">Said ${(s.said * 100).toFixed(1)}% on average, ${(s.happened * 100).toFixed(1)}% happened. ${note}</div></div>` : '';
+  const e = q.fwd?.engine?.all, o = q.fwd?.open?.all, p = q.fwd?.pos?.all;
+  const rc = (name, r) => r ? `<div><b>${name}</b>: on checks it never saw, raw ${r.brierRaw.toFixed(4)} · Platt ${r.brierCal.toFixed(4)} · blend with base rate ${r.brierBlend?.toFixed(4) ?? '—'} · base rate ${r.brierRef.toFixed(4)} → <span class="${r.on ? 'ok' : 't2'}">${r.on ? 'prices use ' + (r.mode === 'blend' ? `the blend (${Math.round(r.w * 100)}% model)` : 'Platt scaling') : 'prices use the raw odds (they win)'}</span></div>` : '';
+  const R = q.recal || {};
+  $('#acc').innerHTML = (box('ENGINE · LIVE LEVELS', e, 'We publish it even where it loses.') + box('OPEN MODEL · LIVE LEVELS', o, 'The model anyone can rerun.') + box('REAL POSITIONS', p, 'Liquidation prices of live Jupiter and Phoenix positions.') || '<div class="card t3">No scored forecasts yet.</div>')
+    + `<div class="card wide"><div class="n">RECALIBRATION, CHOSEN OUT OF SAMPLE</div><div class="t2" style="font-size:13.5px">${rc('Engine', R.engine)}${rc('Open model', R.open)}</div><div class="t3" style="margin-top:6px">Fit on earlier checks, scored on later ones. A method is used for prices only if it beats the raw odds there. The logged forecasts above always keep the raw odds.</div></div>`;
+});
+
+get('/api/phoenix/liquidations?coin=SOL').then(d => {
+  const L = d?.liquidations || [];
+  $('#phx').innerHTML = L.length ? '<tr><th>When</th><th>Market</th><th>Size</th><th>Price</th><th>Transaction</th></tr>' + L.slice(0, 10).map(l => `<tr><td>${ago(l.time)}</td><td>${esc(l.coin)}-PERP</td><td class="mono">${l.qty} (${'$' + Math.round(l.notional).toLocaleString('en')})</td><td class="mono">${px(l.price)}</td><td>${lnk('https://solscan.io/tx/' + l.sig, short(l.sig))}</td></tr>`).join('') : '<tr><td class="t3">No recent Phoenix liquidations.</td></tr>';
+});
+
+get('/api/phoenix/autopsy?coin=SOL').then(d => {
+  const L = d?.events || [];
+  $('#aut').innerHTML = L.length ? '<tr><th>Liquidation</th><th>Who</th><th>Size</th><th>Halley said, before</th><th>On record</th></tr>' + L.map(e => {
+    const h = e.halley;
+    const said = h ? `<b>${(h.p * 100).toFixed(1)}%</b> that SOL ${e.side === 'long' ? 'falls to' : 'rises to'} ${px(h.level)} within ${h.hours} h <span class="t3">(${h.beforeH < 1 ? Math.round(h.beforeH * 60) + ' min' : h.beforeH.toFixed(1) + ' h'} before, from ${px(h.spot)}, ${esc(h.model)} model)</span>` : '<span class="t3">no live forecast covered this move</span>';
+    const rec = h?.seal ? `${lnk(sc(h.seal.memoTx, 'tx'), 'memo')}${h.seal.sealTx ? ' · ' + lnk(sc(h.seal.sealTx, 'tx'), 'program seal') : ''} · <a href="/api/commits/${h.seal.commit}">lines</a>` : '<span class="t3">—</span>';
+    return `<tr><td>${ago(e.at)}<br>${lnk('https://solscan.io/tx/' + e.tx, px(e.price))}</td><td>${e.side}s · ${e.fills} fill${e.fills > 1 ? 's' : ''}</td><td class="mono">$${Math.round(e.notional).toLocaleString('en')}</td><td>${said}</td><td>${rec}</td></tr>`;
+  }).join('') : '<tr><td class="t3">No recent Phoenix liquidations.</td></tr>';
+});
+
+get('/api/record').then(r => {
+  if (!r) return;
+  $('#recN').textContent = r.n;
+  $('#recT').textContent = `settled policies · Brier ${r.brier?.toFixed(3) ?? '—'} between the price Halley sold at and what happened`;
+});
+</script>
+</body>
+</html>

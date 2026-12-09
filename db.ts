@@ -51,7 +51,10 @@ export async function migrate() {
   await q(`alter table markets add column if not exists touch_price double precision`);
   await q(`alter table markets add column if not exists close_note text`);
   await q(`alter table markets add column if not exists ladder text`);   // cover ladder: the UTC date the shared rung closes (ladder.ts)
-  await q(`alter table markets add column if not exists program text`);   // 'halley-guard': listed, touched and settled by Halley's own Solana program from Pyth
+  await q(`alter table markets add column if not exists program text`);
+  await q(`alter table commits add column if not exists seal_index bigint`);   // Seal account number in Halley's program
+  await q(`alter table commits add column if not exists seal_root text`);
+  await q(`alter table commits add column if not exists seal_tx text`);   // 'halley-guard': listed, touched and settled by Halley's own Solana program from Pyth
   await q(`alter table markets add column if not exists program_touch_tx text`);   // the program's record_touch transaction
   await q(`create index if not exists markets_open on markets (end_at) where settled_at is null`);
   await q(`create table if not exists trades (
@@ -120,6 +123,9 @@ export async function migrate() {
     tx text,
     first_due timestamptz
   )`);
+  await q(`alter table commits add column if not exists seal_index bigint`);   // Seal account number in Halley's program
+  await q(`alter table commits add column if not exists seal_root text`);
+  await q(`alter table commits add column if not exists seal_tx text`);
   await q(`create table if not exists keeper (
     id serial primary key,
     at timestamptz not null default now(),
