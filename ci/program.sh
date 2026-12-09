@@ -28,3 +28,10 @@ echo "   same source as the tested build, compiled for the newer bytecode versio
 build v3 ${SBF_TOOLS_V3:-v1.53 v1.54}
 python3 -c "import struct;d=open('target/deploy/halley.so','rb').read(64);print('ELF machine', struct.unpack('<H',d[18:20])[0], 'flags', struct.unpack('<I',d[48:52])[0])"
 sha256sum target/deploy/halley.so | tee target/deploy/halley.so.sha256
+echo "== IDL (anchor idl build); lands in the build artifact as halley.so.idl.json"
+if ! command -v anchor >/dev/null 2>&1; then
+  cargo install --git https://github.com/solana-foundation/anchor --tag v0.31.1 anchor-cli --locked -q || echo "anchor-cli did not install"
+fi
+if command -v anchor >/dev/null 2>&1; then
+  anchor idl build -p halley -o target/deploy/halley.so.idl.json && echo "IDL bytes: $(wc -c < target/deploy/halley.so.idl.json)" || echo "IDL build failed (non-fatal)"
+fi

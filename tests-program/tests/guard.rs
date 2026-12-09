@@ -572,3 +572,132 @@ fn paused_config_stops_listing() {
     e.send(&[ix], &[]).unwrap();
     expect_err(e.create(50, DIR_BELOW, 86_400), "Paused");
 }
+
+fn set_config_ix(admin: &Pubkey, keeper: Pubkey, grace_secs: i64, paused: bool) -> Instruction {
+    Instruction {
+        program_id: halley::ID,
+        accounts: halley::accounts::AdminOnly { admin: *admin, config: config() }.to_account_metas(None),
+        data: halley::instruction::SetConfig { keeper, grace_secs, paused }.data(),
+    }
+}
+
+fn feed_ix(admin: &Pubkey, symbol: &str, max_age_secs: u32, active: bool) -> Instruction {
+    Instruction {
+        program_id: halley::ID,
+        accounts: halley::accounts::UpsertFeed { admin: *admin, config: config(), feed: feed(), system_program: system_program::ID }.to_account_metas(None),
+        data: halley::instruction::UpsertFeed { feed_id: FEED_ID, symbol: symbol.into(), max_age_secs, max_conf_bps: 100, active }.data(),
+    }
+}
+
+fn stranger(e: &mut Env) -> Keypair {
+    let s = Keypair::new();
+    e.svm.airdrop(&s.pubkey(), 1_000_000_000).unwrap();
+    s
+}
+
+#[test]
+fn only_the_admin_changes_config() {
+    let mut e = ready();
+    let s = stranger(&mut e);
+    let k = e.keeper.pubkey();
+    expect_err(e.send(&[set_config_ix(&s.pubkey(), k, 600, true)], &[&s]), "Unauthorized");
+    let a = e.admin.pubkey();
+    expect_err(e.send(&[set_config_ix(&a, k, 30, false)], &[]), "BadConfig");
+    expect_err(e.send(&[set_config_ix(&a, k, 86_401, false)], &[]), "BadConfig");
+    e.send(&[set_config_ix(&a, k, 900, false)], &[]).unwrap();
+    assert_eq!(e.config_state().grace_secs, 900);
+}
+
+#[test]
+fn only_the_admin_registers_feeds() {
+    let mut e = ready();
+    let s = stranger(&mut e);
+    expect_err(e.send(&[feed_ix(&s.pubkey(), "SOL", 60, true)], &[&s]), "Unauthorized");
+    let a = e.admin.pubkey();
+    expect_err(e.send(&[feed_ix(&a, "", 60, true)], &[]), "BadConfig");
+    expect_err(e.send(&[feed_ix(&a, "SOL", 2, true)], &[]), "BadConfig");
+}
+
+#[test]
+fn inactive_feed_refuses_listing() {
+    let mut e = ready();
+    let a = e.admin.pubkey();
+    e.send(&[feed_ix(&a, "SOL", 60, false)], &[]).unwrap();
+    expect_err(e.create(50, DIR_BELOW, 86_400), "FeedInactive");
+    e.send(&[feed_ix(&a, "SOL", 60, true)], &[]).unwrap();
+    e.create(50, DIR_BELOW, 86_400).unwrap();
+}
+
+#[test]
+fn a_touch_counts_at_the_price_time_not_the_arrival_time() {
+    // a touch is evidence about the moment Pyth published the price: it may be brought later, as long as
+    // that moment is inside the market's window and the update is fully verified
+    let mut e = ready();
+    let m = e.create(50, DIR_BELOW, 86_400).unwrap();
+    e.set_time(T0 + 5_000);
+    e.set_price(40 * 100_000_000, 1_000_000, T0 + 900, false);
+    expect_err(e.record(&m), "NotFullyVerified");
+    assert!(!e.touch_state(&m).touched);
+    e.set_price(40 * 100_000_000, 1_000_000, T0 + 900, true);
+    e.record(&m).unwrap();
+    assert_eq!(e.touch_state(&m).touch_publish_ts, T0 + 900);
+}
+
+#[test]
+fn a_new_keeper_replaces_the_old_one() {
+    let mut e = ready();
+    let next = stranger(&mut e);
+    let a = e.admin.pubkey();
+    e.send(&[set_config_ix(&a, next.pubkey(), 600, false)], &[]).unwrap();
+    expect_err(e.create(50, DIR_BELOW, 86_400), "Unauthorized");
+    e.next_id += 1;
+    let ix = e.create_ix(&next.pubkey(), e.next_id, T0 + 86_400, 50 * 100_000_000, DIR_BELOW);
+    e.send(&[ix], &[&next]).unwrap();
+    assert_eq!(e.config_state().markets, 1);
+}
+
+#[test]
+fn only_the_keeper_seals() {
+    let mut e = ready();
+    let s = stranger(&mut e);
+    let ix = Instruction {
+        program_id: halley::ID,
+        accounts: halley::accounts::SealOdds { keeper: s.pubkey(), config: config(), seal: pda(&[SEAL_SEED, &0u64.to_le_bytes()], &halley::ID), system_program: system_program::ID }.to_account_metas(None),
+        data: halley::instruction::SealOdds { index: 0, root: [9; 32], count: 3, first_ts: T0, last_ts: T0 }.data(),
+    };
+    expect_err(e.send(&[ix], &[&s]), "Unauthorized");
+    assert_eq!(e.config_state().seals, 0);
+}
+
+#[test]
+fn seal_times_must_be_in_order() {
+    let mut e = ready();
+    let k = e.keeper.insecure_clone();
+    let ix = Instruction {
+        program_id: halley::ID,
+        accounts: halley::accounts::SealOdds { keeper: k.pubkey(), config: config(), seal: pda(&[SEAL_SEED, &0u64.to_le_bytes()], &halley::ID), system_program: system_program::ID }.to_account_metas(None),
+        data: halley::instruction::SealOdds { index: 0, root: [9; 32], count: 3, first_ts: T0 + 10, last_ts: T0 }.data(),
+    };
+    expect_err(e.send(&[ix], &[&k]), "BadSeal");
+}
+
+#[test]
+fn only_the_admin_withdraws_the_reserve() {
+    let mut e = ready();
+    let auth = authority();
+    let reserve = e.mint_to(&auth, 40 * USDC);
+    let s = stranger(&mut e);
+    let mint = e.mint;
+    let to = e.ensure_ata(&s.pubkey(), &mint);
+    let ix = |admin: Pubkey, amount: u64, e: &Env| Instruction {
+        program_id: halley::ID,
+        accounts: halley::accounts::WithdrawReserve { admin, config: config(), authority: authority(), collateral_mint: e.mint, reserve, to, token_program: spl_token::ID }.to_account_metas(None),
+        data: halley::instruction::WithdrawReserve { amount }.data(),
+    };
+    let bad = ix(s.pubkey(), 5 * USDC, &e);
+    expect_err(e.send(&[bad], &[&s]), "Unauthorized");
+    let ok = ix(e.admin.pubkey(), 15 * USDC, &e);
+    e.send(&[ok], &[]).unwrap();
+    assert_eq!(e.balance(&to), 15 * USDC);
+    assert_eq!(e.balance(&reserve), 25 * USDC);
+}
