@@ -8,8 +8,8 @@ cargo test -p halley --lib
 echo "== program build (SBF)"
 built=""
 for tools in ${SBF_TOOLS:-v1.52 v1.53 v1.51}; do
-  # SBF_ARCH picks the SBPF version; it has to be one devnet has enabled for deployment (printed below)
-  if cargo build-sbf --tools-version "$tools" --arch "${SBF_ARCH:-v0}" --manifest-path programs/halley/Cargo.toml; then built="$tools"; break; fi
+  # devnet (Agave 4.x) has SIMD-0500 active: only SBPF v3 programs can be deployed, so build v3 by default
+  if cargo build-sbf --tools-version "$tools" --arch "${SBF_ARCH:-v3}" --manifest-path programs/halley/Cargo.toml; then built="$tools"; break; fi
   echo "platform tools $tools did not build, trying the next"
 done
 [ -n "$built" ] || { echo "no platform tools built the program"; exit 1; }
