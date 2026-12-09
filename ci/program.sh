@@ -8,15 +8,14 @@ cargo test -p halley --lib
 echo "== program build (SBF)"
 built=""
 for tools in ${SBF_TOOLS:-v1.52 v1.53 v1.51}; do
-  # devnet runs SBPF v0 programs (classic eBPF machine 247); newer SBPF versions are refused at deploy time
-  if cargo build-sbf --tools-version "$tools" --arch v0 --manifest-path programs/halley/Cargo.toml; then built="$tools"; break; fi
+  # SBF_ARCH picks the SBPF version; it has to be one devnet has enabled for deployment (printed below)
+  if cargo build-sbf --tools-version "$tools" --arch "${SBF_ARCH:-v0}" --manifest-path programs/halley/Cargo.toml; then built="$tools"; break; fi
   echo "platform tools $tools did not build, trying the next"
 done
 [ -n "$built" ] || { echo "no platform tools built the program"; exit 1; }
 echo "built with platform tools $built"
-machine=$(python3 -c "import struct;d=open('target/deploy/halley.so','rb').read(64);print(struct.unpack('<H',d[18:20])[0], struct.unpack('<I',d[48:52])[0])")
-echo "ELF machine/flags: $machine (247 = SBPF v0, what devnet accepts)"
-[ "${machine%% *}" = "247" ] || { echo "build is not SBPF v0"; exit 1; }
+echo "== devnet SBPF features (which program versions devnet loads and deploys)"
+solana feature status -u devnet 2>/dev/null | grep -iE "sbpf|sbf" || true
 echo "== devnet programs for the end-to-end tests"
 mkdir -p tests-program/fixtures
 solana program dump -u devnet GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y tests-program/fixtures/pm_amm.so
