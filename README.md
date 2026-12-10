@@ -261,6 +261,10 @@ the last 14), settled on the same public record at the close. `GET /api/fcover/q
 **One-click links.** `halley.live/c/sol-10x-long` (or `-3d`) opens the check filled in, and the link preview already
 carries the answer ("SOL 10× long: 40% chance of liquidation in 7 days"), so a chat sees the odds before anyone clicks.
 
+**MCP server for agents.** `mcp/` is an MIT package: liquidation odds, wallet positions (Phoenix, Jupiter,
+Hyperliquid), Phoenix liquidations with Halley's odds before each, funding cover quotes, the program's markets and the
+scored forecast record, as six MCP tools over Halley's public API. See [mcp/README.md](mcp/README.md).
+
 **For judges: https://halley.live/judge** puts every claim next to the place to check it: the program and its build
 hash, the Pyth prices it reads, its markets, the sealed forecasts, live accuracy and the recalibration chosen out of
 sample, Phoenix liquidations and the autopsy of each (the odds Halley had sealed before it).

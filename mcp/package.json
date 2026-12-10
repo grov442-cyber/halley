@@ -1,0 +1,14 @@
+{
+  "name": "halley-mcp",
+  "version": "0.1.0",
+  "description": "MCP server for Halley: liquidation odds for perp positions on Solana and Hyperliquid, Phoenix liquidations, funding cover and on-chain cover markets.",
+  "type": "module",
+  "bin": { "halley-mcp": "index.mjs" },
+  "main": "index.mjs",
+  "license": "MIT",
+  "engines": { "node": ">=18" },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^3.25.0"
+  }
+}
