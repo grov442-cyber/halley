@@ -1,24 +1,35 @@
 #!/usr/bin/env node
 // Halley MCP server: gives an agent the same answers halley.live gives a trader.
-// Every tool reads Halley's public API (no key, nothing to sign). Set HALLEY_URL to point at another deployment.
+// Every tool reads Halley's API. With HALLEY_KEY (a key from halley.live/app#plan) all six tools run on your plan's limits;
+// without it the server runs as a trial: three tools, 20 calls a day. Plans and how to connect: https://halley.live/mcp/
+// Set HALLEY_URL to point at another deployment.
 // MIT licence. Data: the venues' own APIs (Phoenix, Jupiter, Hyperliquid, Pacifica), Pyth, CoinGecko via Halley.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 
 const BASE = (process.env.HALLEY_URL || "https://halley.live").replace(/\/$/, "");
+const KEY = (process.env.HALLEY_KEY || "").trim();
+const TRIAL = ["liquidation_odds", "program_markets", "forecast_record"];
+const HINT = { 429: "limit reached", 401: "the key is not valid", 402: "the plan for this key has ended" };
 
 async function get(path) {
-  const r = await fetch(BASE + path, { headers: { accept: "application/json", "user-agent": "halley-mcp/0.1" }, signal: AbortSignal.timeout(60e3) });
+  const r = await fetch(BASE + path, { headers: { accept: "application/json", "user-agent": "halley-mcp/1.0", ...(KEY ? { authorization: "Bearer " + KEY } : {}) }, signal: AbortSignal.timeout(60e3) });
   const text = await r.text();
   let body; try { body = JSON.parse(text); } catch { body = { raw: text.slice(0, 500) }; }
-  if (!r.ok) throw new Error(`Halley ${r.status}: ${body?.error ?? text.slice(0, 200)}`);
+  if (!r.ok) {
+    const wait = r.headers.get("retry-after");
+    throw new Error(`Halley ${r.status}: ${body?.error ?? text.slice(0, 200)}${HINT[r.status] ? ` (${HINT[r.status]}${wait ? `, try again in ${wait} s` : ""}). ${KEY ? "Your plan" : "Get a key"}: https://halley.live/mcp/` : ""}`);
+  }
   return body;
 }
 const out = (data, summary) => ({ content: [{ type: "text", text: (summary ? summary + "\n\n" : "") + JSON.stringify(data, null, 2) }] });
 const pct = (x) => x == null ? "n/a" : (x * 100).toFixed(x < 0.01 ? 2 : 1) + "%";
 
-const server = new McpServer({ name: "halley", version: "0.1.0" });
+const server = new McpServer({ name: "halley", version: "1.0.0" });
+// without a key only the trial tools are listed
+const reg = server.registerTool.bind(server);
+server.registerTool = (name, ...rest) => (KEY || TRIAL.includes(name)) ? reg(name, ...rest) : undefined;
 
 server.registerTool("liquidation_odds", {
   title: "Liquidation odds for a perp trade",
@@ -78,7 +89,8 @@ server.registerTool("forecast_record", {
   description: "How well Halley's liquidation odds have done: every live check scored against what the price did (Brier score, calibration). Returns the public CSV's first rows and its link.",
   inputSchema: { rows: z.number().int().min(1).max(200).default(20) },
 }, async ({ rows }) => {
-  const r = await fetch(BASE + "/api/checks.csv", { signal: AbortSignal.timeout(60e3) });
+  const r = await fetch(BASE + "/api/checks.csv", { headers: { "user-agent": "halley-mcp/1.0", ...(KEY ? { authorization: "Bearer " + KEY } : {}) }, signal: AbortSignal.timeout(60e3) });
+  if (!r.ok) throw new Error(`Halley ${r.status}${HINT[r.status] ? ` (${HINT[r.status]}). https://halley.live/mcp/` : ""}`);
   const text = await r.text();
   return { content: [{ type: "text", text: `Full file: ${BASE}/api/checks.csv\n\n` + text.split("\n").slice(0, rows + 1).join("\n") }] };
 });

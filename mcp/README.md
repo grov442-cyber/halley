@@ -12,7 +12,25 @@ the chance a position gets liquidated, before or after it is opened, and what to
 | `program_markets` | Halley's Solana program (devnet): markets that pay at the moment a Pyth price crosses the line, checked on chain |
 | `forecast_record` | the public CSV of every scored forecast, to check the odds before trusting them |
 
-No key, nothing to sign: every tool reads Halley's public API. `HALLEY_URL` points it at another deployment.
+Builder plan adds `watch_wallet`, `list_watches`, `unwatch_wallet`: Halley checks a wallet every 5 minutes and POSTs JSON
+to your https URL when its odds of liquidation in a day reach your line.
+
+## Plans
+
+| | Without a key | Basic | Builder |
+|---|---|---|---|
+| Price | 0 | 9 mUSDC / 30 days (included with Halley Pro) | 29 mUSDC / 30 days |
+| Calls | 20 a day, 5 a minute | 2,000 a day, 30 a minute | 20,000 a day, 120 a minute |
+| Tools | `liquidation_odds`, `program_markets`, `forecast_record` | all 6 | all 6 + wallet watch with webhooks |
+| Hosted endpoint `https://halley.live/mcp` | no | yes | yes |
+| Keys, webhooks | | 1, 1 | 5, 10 |
+
+Over the limit: +10,000 calls for 5 mUSDC. Past it Halley answers 429 with `retry-after`.
+Paid in mUSDC on Solana devnet while Halley is on devnet.
+
+Getting a key: sign in at [halley.live/app](https://halley.live/app#plan) with a Solana wallet (the signature verifies it),
+pay a plan in one signature, create a key in Account, Plan, Keys for agents. It starts with `hly_` and is shown once.
+Details: [halley.live/mcp](https://halley.live/mcp/). `HALLEY_URL` points the package at another deployment.
 
 ## Use
 
@@ -22,8 +40,22 @@ git clone https://github.com/grov442-cyber/halley && cd halley/mcp && npm instal
 
 Then add it to the agent's MCP config (Claude Desktop, Claude Code, Cursor and others):
 
+Hosted, nothing to install (Basic or Builder):
+
 ```json
-{ "mcpServers": { "halley": { "command": "node", "args": ["/path/to/halley/mcp/index.mjs"] } } }
+{ "mcpServers": { "halley": { "type": "http", "url": "https://halley.live/mcp", "headers": { "Authorization": "Bearer hly_your_key" } } } }
+```
+
+This package, on your machine (without `HALLEY_KEY` it runs as the trial):
+
+```json
+{ "mcpServers": { "halley": { "command": "node", "args": ["/path/to/halley/mcp/index.mjs"], "env": { "HALLEY_KEY": "hly_your_key" } } } }
+```
+
+From your own code, the same key over REST:
+
+```sh
+curl -H "Authorization: Bearer hly_your_key" "https://halley.live/api/check?asset=c:SOL&side=long&leverage=10&days=7"
 ```
 
 Ask the agent: "What are the odds my SOL 10x long gets liquidated this week?", "Check wallet 0x… for risky positions",
