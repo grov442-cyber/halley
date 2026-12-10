@@ -16,11 +16,15 @@ No key, nothing to sign: every tool reads Halley's public API. `HALLEY_URL` poin
 
 ## Use
 
-```json
-{ "mcpServers": { "halley": { "command": "npx", "args": ["-y", "github:grov442-cyber/halley#main", "--prefix", "mcp"] } } }
+```sh
+git clone https://github.com/grov442-cyber/halley && cd halley/mcp && npm install
 ```
 
-Or from a clone: `cd mcp && npm install`, then `{ "command": "node", "args": ["/path/to/halley/mcp/index.mjs"] }`.
+Then add it to the agent's MCP config (Claude Desktop, Claude Code, Cursor and others):
+
+```json
+{ "mcpServers": { "halley": { "command": "node", "args": ["/path/to/halley/mcp/index.mjs"] } } }
+```
 
 Ask the agent: "What are the odds my SOL 10x long gets liquidated this week?", "Check wallet 0x… for risky positions",
 "Show today's Phoenix liquidations and what Halley said before each".
