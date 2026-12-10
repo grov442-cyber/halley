@@ -129,8 +129,10 @@ get('/api/phoenix/autopsy?coin=SOL').then(d => {
     const h = e.halley;
     const said = h ? `<b>${(h.p * 100).toFixed(1)}%</b> that SOL ${e.side === 'long' ? 'falls to' : 'rises to'} ${px(h.level)} within ${h.hours} h <span class="t3">(${h.beforeH < 1 ? Math.round(h.beforeH * 60) + ' min' : h.beforeH.toFixed(1) + ' h'} before, from ${px(h.spot)}, ${esc(h.model)} model)</span>` : '<span class="t3">no live forecast covered this move</span>';
     const rec = h?.seal ? `${lnk(sc(h.seal.memoTx, 'tx'), 'memo')}${h.seal.sealTx ? ' · ' + lnk(sc(h.seal.sealTx, 'tx'), 'program seal') : ''} · <a href="/api/commits/${h.seal.commit}">lines</a>` : '<span class="t3">—</span>';
-    return `<tr><td>${ago(e.at)}<br>${lnk('https://solscan.io/tx/' + e.tx, px(e.price))}</td><td>${e.side}s · ${e.fills} fill${e.fills > 1 ? 's' : ''}</td><td class="mono">$${Math.round(e.notional).toLocaleString('en')}</td><td>${said}</td><td>${rec}</td></tr>`;
+    return `<tr id="k-${e.tx.slice(0, 12)}"><td>${ago(e.at)}<br>${lnk('https://solscan.io/tx/' + e.tx, px(e.price))}<br><a href="#" class="t3" onclick="navigator.clipboard?.writeText(location.origin + '/k/${e.tx}');this.textContent='copied';return false">share</a></td><td>${e.side}s · ${e.fills} fill${e.fills > 1 ? 's' : ''}</td><td class="mono">$${Math.round(e.notional).toLocaleString('en')}</td><td>${said}</td><td>${rec}</td></tr>`;
   }).join('') : '<tr><td class="t3">No recent Phoenix liquidations.</td></tr>';
+  const k = /^\/k\/(\w{12})/.exec(location.pathname); const row = k && document.getElementById('k-' + k[1]);
+  if (row) { row.style.outline = '2px solid #f5a524'; row.scrollIntoView({ block: 'center' }); }
 });
 
 get('/api/record').then(r => {

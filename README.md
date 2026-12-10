@@ -265,6 +265,14 @@ carries the answer ("SOL 10× long: 40% chance of liquidation in 7 days"), so a 
 Hyperliquid), Phoenix liquidations with Halley's odds before each, funding cover quotes, the program's markets and the
 scored forecast record, as six MCP tools over Halley's public API. See [mcp/README.md](mcp/README.md).
 
+**Phoenix every day.** `/phoenix` in the Telegram bot (and `/phoenix daily` for a morning message) sums the last 24
+hours of Phoenix liquidations on SOL, BTC and ETH, each with the odds Halley published before it; the same at
+`GET /api/phoenix/digest`. **What killed the trade:** `halley.live/k/<tx>` turns one Phoenix liquidation into a link whose
+preview tells the story ("ETH short liquidated on Phoenix: $36.4K at $1530. Halley had that level at 17%, 2.9 h before").
+
+**Cohorts, in the open.** `GET /api/cohorts.csv` splits every trade by who made it: the team's own wallets, wallets that
+hand Halley an agent key or a renewal budget (automation), and everyone else. No addresses, just the counts.
+
 **For judges: https://halley.live/judge** puts every claim next to the place to check it: the program and its build
 hash, the Pyth prices it reads, its markets, the sealed forecasts, live accuracy and the recalibration chosen out of
 sample, Phoenix liquidations and the autopsy of each (the odds Halley had sealed before it).

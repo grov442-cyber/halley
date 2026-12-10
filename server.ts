@@ -2052,6 +2052,24 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
       }
       return st;
     }));
+    case "/api/cohorts.csv": {
+      /* trades by who made them: the team's own wallets (internal-wallets.json, treasury, script sign-ins), wallets that
+         hand Halley an agent or a renewal budget (automation), and everyone else (outside). Public, no wallet addresses. */
+      const ours = await internalWallets();
+      const rows = await dbq(`with c as (
+          select t.*, case when t.wallet = any($1) then 'team'
+            when exists (select 1 from agents a where a.wallet = t.wallet and a.revoked_at is null) or exists (select 1 from cover_renewals r where r.owner = t.wallet) then 'automation'
+            else 'outside' end cohort, m.kind from trades t left join markets m on m.pda = t.pda)
+        select cohort, count(distinct wallet)::int wallets, count(*) filter (where action <> 'claim')::int trades,
+          coalesce(sum(amount) filter (where action in ('buyYes','buyNo')),0)::float bought_musdc,
+          count(*) filter (where action = 'buyYes' and kind in ('touch','funding'))::int cover_bought,
+          count(*) filter (where action = 'claim')::int claims, min(at) first_trade, max(at) last_trade
+        from c group by cohort order by cohort`, [ours]);
+      const cols = ["cohort", "wallets", "trades", "bought_musdc", "cover_bought", "claims", "first_trade", "last_trade"];
+      const csv = [cols.join(","), ...rows.map((r: any) => cols.map(k => r[k] instanceof Date ? r[k].toISOString() : r[k] ?? "").join(","))].join("\n") + "\n";
+      res.writeHead(200, { "content-type": "text/csv; charset=utf-8", "cache-control": "public, max-age=300", "access-control-allow-origin": "*" });
+      return res.end(csv);
+    }
     case "/api/checks.csv": {
       // every scored forecast, raw odds as logged: recompute any accuracy number on the site yourself
       const run = ["back", "fwd", "pos"].includes(q.get("run") ?? "") ? q.get("run")! : "fwd";
@@ -2071,6 +2089,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
         return { venue: "phoenix", network: "mainnet", coin: sym, count: list.length, liquidations: list.slice(0, 50), at: new Date().toISOString() };
       }));
     }
+    case "/api/phoenix/digest": return send(res, 200, await cached("phxdig", 300e3, () => phoenixDigest()));
     case "/api/phoenix/autopsy": {
       const sym = (q.get("coin") ?? "SOL").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12) || "SOL";
       return send(res, 200, await cached("phxaut:" + sym, 120e3, () => phoenixAutopsy(sym)));
@@ -2266,9 +2285,30 @@ async function clinkMeta(path: string, site: string) {
   const esc = (x: string) => x.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
   return { title: title + " · Halley", head: `<meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:url" content="${esc(site + path)}"><meta property="og:site_name" content="Halley"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="${esc(title)}"><meta name="twitter:description" content="${esc(desc)}">`, desc: esc(desc) };
 }
+/* what killed the trade: /k/<tx> is one Phoenix liquidation as a link. The preview tells the story (size, price,
+   what Halley said before and how long before); the page is /judge, opened at the autopsy row. */
+const KLINK = /^\/k\/([1-9A-HJ-NP-Za-km-z]{60,90})\/?$/;
+async function killMeta(path: string, site: string) {
+  const m = KLINK.exec(path); if (!m) return null;
+  let e: any = null;
+  for (const c of PHX_COINS) {
+    const a: any = await cached("phxaut:" + c, 120e3, () => phoenixAutopsy(c)).catch(() => null);
+    e = a?.events?.find((x: any) => x.tx === m[1]); if (e) break;
+  }
+  if (!e) return null;
+  const usd = (v: number) => v >= 1e3 ? "$" + (v / 1e3).toFixed(1) + "K" : "$" + v.toFixed(0);
+  const h = e.halley;
+  const title = `${e.coin} ${e.side} liquidated on Phoenix: ${usd(e.notional)} at ${fmtStrike(e.price)}`;
+  const move = h ? `${e.coin} went from ${fmtStrike(h.spot)} to ${fmtStrike(e.price)}` : `${e.coin} hit ${fmtStrike(e.price)}`;
+  const desc = h ? `What killed it: ${move}. Halley had that level at ${(h.p * 100).toFixed(0)}%, ${h.beforeH < 1 ? Math.round(h.beforeH * 60) + " min" : h.beforeH.toFixed(1) + " h"} before, sealed on Solana. Check your own position before it happens.`
+    : `What killed it: ${move}. Check the odds for your own position before it happens.`;
+  const esc = (x: string) => x.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+  return { title: title + " · Halley", head: `<meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:url" content="${esc(site + path)}"><meta property="og:site_name" content="Halley"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="${esc(title)}"><meta name="twitter:description" content="${esc(desc)}">`, desc: esc(desc) };
+}
 async function serveStatic(res: ServerResponse, path: string, lang: Lang = "en", setLang = false) {
-  const cm = CLINK.test(path) ? await clinkMeta(path, SITE()) : null;
-  if (cm) path = "/index.html";
+  const km = KLINK.test(path) ? await killMeta(path, SITE()) : null;
+  const cm = km ?? (CLINK.test(path) ? await clinkMeta(path, SITE()) : null);
+  if (km) path = "/judge/index.html"; else if (cm) path = "/index.html";
   let p = normalize(decodeURIComponent(path)).replace(/^(\.\.[/\\])+/, "");
   if (p === "/" || p === "") p = "/index.html";
   let file = join(PUBLIC, p);
@@ -2280,6 +2320,7 @@ async function serveStatic(res: ServerResponse, path: string, lang: Lang = "en",
     const ext = extname(file);
     if (ext === ".html") {
       body = body.toString().replaceAll("__V__", BUILD);
+      if (cm && !/<meta name="description"/.test(body)) body = body.replace("</head>", `<meta name="description" content="">\n</head>`);
       if (cm) body = body.replace(/<title>[^<]*<\/title>/, `<title>${cm.title.replace(/</g, "&lt;")}</title>`).replace(/(<meta name="description" content=")[^"]*"/, `$1${cm.desc}"`).replace("</head>", cm.head + "</head>");
       if (lang !== "en") {
         // the page is translated before it is shown: hidden until public/i18n.js has run over it
@@ -2476,6 +2517,17 @@ async function onMessage(m: any) {
       reply_markup: owner
         ? { inline_keyboard: [[{ text: tl(L, "Open Halley"), web_app: { url: APP_URL() } }], [{ text: tl(L, "Open my Halley account"), url: `${SITE()}/app?linked=1#wallets` }]] }
         : { inline_keyboard: [[{ text: tl(L, "Open my Halley account"), url: `${SITE()}/app#wallets` }]] } }).catch(e => console.error("tg", e?.message));
+    return;
+  }
+  if (cmd === "/phoenix") {
+    let note = "";
+    if (/^(daily|on|off|stop)$/i.test(arg)) {
+      const on = /^(daily|on)$/i.test(arg);
+      await q(`update tg_users set settings = coalesce(settings, '{}'::jsonb) || jsonb_build_object('phoenixDaily', $2::boolean) where user_id = $1`, [chat, on]).catch(() => {});
+      note = on ? "\n\nDaily digest is on: every morning at 08:00 UTC. /phoenix off stops it." : "\n\nDaily digest is off.";
+    } else note = "\n\n/phoenix daily: get this every morning.";
+    const d = await cached("phxdig", 300e3, () => phoenixDigest()).catch(() => null);
+    await tg("sendMessage", { chat_id: chat, parse_mode: "HTML", disable_web_page_preview: true, text: (d ? digestHtml(d) : "Phoenix did not answer. Try again in a minute.") + note }).catch(e => console.error("tg", e?.message));
     return;
   }
   const w = cmd === "/start" && (venues.EVM.test(arg) || venues.SOL.test(arg)) ? arg : undefined;
@@ -2867,6 +2919,46 @@ setInterval(examplesTick, 8 * 60e3);
    in the day before, for a level between the price then and the liquidation price, whose term covers the liquidation.
    Every such forecast was hashed into a memo and sealed by the program before its term ended, so the odds are not
    hindsight. Liquidations within 30 minutes of each other are one event (cascades fill at many prices). */
+/* Phoenix daily digest: the last 24 hours of Phoenix liquidations, with what Halley said before each. In the bot as
+   /phoenix (and "/phoenix daily" for a morning message), at /api/phoenix/digest, and as a ready text for X. */
+const PHX_COINS = ["SOL", "BTC", "ETH"];
+async function phoenixDigest() {
+  const since = Date.now() - 24 * 3600e3, events: any[] = [];
+  for (const c of PHX_COINS) {
+    const a: any = await cached("phxaut:" + c, 120e3, () => phoenixAutopsy(c)).catch(() => null);
+    for (const e of a?.events ?? []) if (Date.parse(e.at) >= since) events.push(e);
+  }
+  events.sort((x, y) => y.notional - x.notional);
+  const total = events.reduce((s, e) => s + e.notional, 0), longs = events.filter(e => e.side === "long"), called = events.filter(e => e.halley && e.halley.p >= 0.3);
+  const usd = (v: number) => v >= 1e6 ? "$" + (v / 1e6).toFixed(2) + "M" : v >= 1e3 ? "$" + (v / 1e3).toFixed(1) + "K" : "$" + v.toFixed(0);
+  const top = events[0];
+  const x = events.length
+    ? `Last 24h on @PhoenixTrade: ${events.length} liquidation event${events.length > 1 ? "s" : ""}, ${usd(total)} closed (${longs.length} long, ${events.length - longs.length} short).\n\n`
+      + (top ? `Biggest: ${usd(top.notional)} ${top.coin} ${top.side} at ${fmtStrike(top.price)}.${top.halley ? ` Halley had that level at ${(top.halley.p * 100).toFixed(0)}% ${top.halley.beforeH.toFixed(1)}h before.` : ""}\n\n` : "")
+      + `Every one, with its tx: halley.live/judge #Solana`
+    : "";
+  return { venue: "phoenix", hours: 24, coins: PHX_COINS, events: events.length, notional: total, longs: longs.length, shorts: events.length - longs.length,
+    calledAbove30: called.length, biggest: top ?? null, list: events.slice(0, 10), xText: x, at: new Date().toISOString() };
+}
+function digestHtml(d: any) {
+  if (!d.events) return "<b>Phoenix, last 24 hours</b>\nNo liquidations on SOL, BTC or ETH. Quiet day.";
+  const usd = (v: number) => v >= 1e3 ? "$" + (v / 1e3).toFixed(1) + "K" : "$" + v.toFixed(0);
+  return `<b>Phoenix, last 24 hours</b>\n${d.events} liquidation event${d.events > 1 ? "s" : ""}, ${usd(d.notional)} closed: ${d.longs} long, ${d.shorts} short.\n\n`
+    + d.list.slice(0, 5).map((e: any) => `• ${hx(e.coin)} ${e.side} ${usd(e.notional)} at ${fmtStrike(e.price)}${e.halley ? `, Halley: ${(e.halley.p * 100).toFixed(0)}% ${e.halley.beforeH.toFixed(1)}h before` : ""}`).join("\n")
+    + `\n\nEvery event with its tx: ${SITE()}/judge#autopsy`;
+}
+let digestDay = "";
+async function digestTick() {
+  if (!pool || !TG) return;
+  const now = new Date(), day = now.toISOString().slice(0, 10);
+  if (now.getUTCHours() !== 8 || digestDay === day) return;
+  digestDay = day;
+  const d = await phoenixDigest().catch(() => null); if (!d) return;
+  const rows = await q(`select user_id from tg_users where (settings->>'phoenixDaily')::boolean is true`).catch(() => []);
+  for (const r of rows) { await tg("sendMessage", { chat_id: r.user_id, parse_mode: "HTML", disable_web_page_preview: true, text: digestHtml(d) }).catch(() => {}); await new Promise(z => setTimeout(z, 100)); }
+  if (d.xText) console.log("phoenix digest for X:", JSON.stringify(d.xText));
+}
+setInterval(() => digestTick().catch(e => console.error("digest", e?.message)), 10 * 60e3);
 async function phoenixAutopsy(sym: string) {
   const list = await venues.phoenixLiquidations(sym, 3);
   const events: any[] = [];
