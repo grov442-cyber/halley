@@ -4,6 +4,26 @@
 
 Live: **https://halley.live** · Telegram: **[@HalleyLive_bot](https://t.me/HalleyLive_bot)** · Solana devnet, test funds only.
 
+**Demo video, updated 13 Dec 2026 (covers the full product): https://youtu.be/8sbT90W0Jtg**
+· First demo, submitted to the Solana Perps and Prediction Markets hackathon on 8 Dec: https://youtu.be/Atz-gPpOi4Y
+
+### Updates since the Solana submission (8 Dec)
+
+Built after the Solana deadline, so listed apart; the 8 Dec submission is judged on what existed then.
+
+- **Pay at the touch, live.** On 11 Dec SOL touched an insured level; Halley's program read Pyth, recorded the touch
+  on chain, and the holder sold YES to the program's reserve right away (4.41 mUSDC), before the market closed.
+- **Does a high number mean liquidation?** Every 6 hours Halley prices real open positions and scores them 24 hours
+  later. On 803 checks: under 5% said, 0% touched; 5-30%, 6%; 30% and up (54% said), 47%. AUC 0.92. Live at
+  [halley.live/judge](https://halley.live/judge).
+- **Halley Watch.** An hourly record of the open BTC, SOL and ETH positions of about 270 public perp wallets, and what
+  their owners did (added margin, cut size, closed) or what happened to them (liquidated), next to the odds Halley gave
+  before. Positions, not people: no addresses are published.
+- **MCP server for agents** (`mcp/`, MIT): liquidation odds, wallet positions, Phoenix liquidations, funding cover,
+  program markets, track record; keys and plans paid in mUSDC on devnet.
+- **Funding cover**, one-click links (`/c/sol-10x-long`), a rescue button in the Telegram alert, a daily Phoenix
+  liquidation digest, and the engine's view on direction, applied only once it is proven on history.
+
 Halley is a risk layer for perp traders on Solana. Paste a wallet and Halley reads its open positions (Phoenix,
 Jupiter Perps, Pacifica, Hyperliquid), gives each one the chance its liquidation price is touched in the next 4 hours, day and week,
 and says what leverage would keep that chance under 5% a day. Then it acts on that number: it opens trades on Pacifica
