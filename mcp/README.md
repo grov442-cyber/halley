@@ -12,6 +12,11 @@ the chance a position gets liquidated, before or after it is opened, and what to
 | `program_markets` | Halley's Solana program (devnet): markets that pay at the moment a Pyth price crosses the line, checked on chain |
 | `forecast_record` | the public CSV of every scored forecast, to check the odds before trusting them |
 
+The hosted endpoint (Basic and Builder) also acts: `open_cover` opens a cover market on a liquidation price,
+`build_cover_tx` builds an unsigned devnet transaction for the key's wallet (buy YES or NO, claim, or sell YES to the
+program right after a touch), `keep_covered` builds the one approve that renews cover at every close, and `submit_tx`
+sends the transaction once your agent has signed it with that wallet. Halley never holds a key.
+
 Builder plan adds `watch_wallet`, `list_watches`, `unwatch_wallet`: Halley checks a wallet every 5 minutes and POSTs JSON
 to your https URL when its odds of liquidation in a day reach your line.
 
@@ -21,7 +26,7 @@ to your https URL when its odds of liquidation in a day reach your line.
 |---|---|---|---|
 | Price | 0 | 9 mUSDC / 30 days (included with Halley Pro) | 29 mUSDC / 30 days |
 | Calls | 20 a day, 5 a minute | 2,000 a day, 30 a minute | 20,000 a day, 120 a minute |
-| Tools | `liquidation_odds`, `program_markets`, `forecast_record` | all 6 | all 6 + wallet watch with webhooks |
+| Tools | `liquidation_odds`, `program_markets`, `forecast_record` | all 6, plus cover tools when hosted | all, plus wallet watch with webhooks |
 | Hosted endpoint `https://halley.live/mcp` | no | yes | yes |
 | Keys, webhooks | | 1, 1 | 5, 10 |
 
