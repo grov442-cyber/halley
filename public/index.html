@@ -60,7 +60,7 @@
         <input id="heroAddr" placeholder="Solana or 0x wallet address" aria-label="Wallet address" spellcheck="false">
         <button class="btn btn-acc btn-lg" type="submit">Show the odds</button>
       </form>
-      <div class="hero-s t3">No sign-in, nothing to sign. <a href="/app#check">Check a trade</a> · <a href="https://t.me/HalleyLive_bot?startapp" target="_blank" rel="noopener">Get it in Telegram</a></div>
+      <div class="hero-s t3">No sign-in, nothing to sign. <a href="/app#check">Check a trade</a> · <a href="https://t.me/HalleyLive_bot?startapp" target="_blank" rel="noopener">Get it in Telegram</a> · <a href="https://youtu.be/8sbT90W0Jtg" target="_blank" rel="noopener">Watch the 3-min demo</a></div>
       <div class="hero-facts">
         <div><b class="num">4h · 24h · 7d</b><span>liquidation odds per position</span></div>
         <div><b class="num" id="heroCov">—</b><span id="heroCovL">said vs happened, scored on history</span></div>
@@ -78,6 +78,7 @@
       </div>
     </div>
   </section>
+  <a class="phx" id="phxStrip" href="/judge" data-site hidden><span class="phx-k num">Phoenix · last 24 h</span><b class="num" id="phxN">—</b><span class="phx-t" id="phxT"></span><span class="phx-go">Autopsy →</span></a>
 
   <section id="account" class="acc" data-view="home mine wallets plan" aria-label="Your account">
     <div class="sh"><div><h2 id="acTitle">Overview</h2><p class="num t3" id="acAddr"></p></div>
@@ -100,6 +101,7 @@
       <div class="ac-side">
         <div class="panel ac-plan" id="acPlan" data-sub="plan"></div>
         <div class="panel ac-pays" id="acPays" data-sub="plan"></div>
+        <div class="panel ac-plan" id="acMcp" data-sub="plan"></div>
         <div class="panel ac-watch" data-sub="wallets">
           <div class="ac-h"><h3>Watched wallets</h3><span class="t3 small" id="acWn"></span></div>
           <div id="acWatch"></div>
@@ -116,10 +118,10 @@
   <section id="how" data-site>
     <div class="sh"><div><h2>How it works</h2><p>Halley prices one thing: the chance a price level gets touched before a date. Your liquidation, your stop, your limit entry. Everything else is built on that number.</p></div></div>
     <div class="panel how how-4">
-      <div><div class="n num">01 · Check</div><h3>See how close you are</h3><p class="who">For anyone with an open perp</p><p>Paste a Solana or 0x address. Halley reads your positions from Phoenix, Jupiter Perps or Hyperliquid; nothing to connect, nothing to sign. For each one you get the chance of liquidation in 4 hours, a day and a week, and the leverage that keeps it under 5% a day.</p></div>
-      <div><div class="n num">02 · Act</div><h3>Open it at a safe leverage</h3><p class="who">For traders on Pacifica and Hyperliquid (testnet)</p><p>Open from Halley at the highest leverage that keeps the chance of liquidation under 5%. Size by the dollars you will lose at the stop, see the chance a stop, target or limit entry is touched, and cut or add margin in one tap. On Pacifica your wallet signs every order; on Hyperliquid it authorises a key that can trade but never withdraw. Halley never holds funds.</p></div>
-      <div><div class="n num">03 · Insure</div><h3>Get paid if it happens</h3><p class="who">For traders who want to stay in the trade</p><p>Buy cover on your liquidation price, sized to your margin: from the trade check, from the daily cover ladder in one click, or from a Telegram alert in one tap. Each unit pays 1 mUSDC if the price touches the level before the close. Once it is touched, Halley stops selling that cover and pulls its liquidity, so nobody buys a known winner.</p></div>
-      <div><div class="n num">04 · Earn and guard</div><h3>Funding, with a guard on it</h3><p class="who">For carry traders and anyone holding leverage</p><p>Hold the side funding pays and hedge the price. A guard re-prices the liquidation every minute, adds margin or cuts both legs while the chance is small, and exits when funding turns and would cost more than the fees out. Afterwards, a court tells skill from luck on your real trades.</p></div>
+      <div><div class="n num"><b>01</b>Check</div><h3>See how close you are</h3><p class="who">For anyone with an open perp</p><p>Paste a Solana or 0x address. Halley reads your positions from Phoenix, Jupiter Perps or Hyperliquid; nothing to connect, nothing to sign. For each one you get the chance of liquidation in 4 hours, a day and a week, and the leverage that keeps it under 5% a day.</p></div>
+      <div><div class="n num"><b>02</b>Act</div><h3>Open it at a safe leverage</h3><p class="who">For traders on Pacifica and Hyperliquid (testnet)</p><p>Open from Halley at the highest leverage that keeps the chance of liquidation under 5%. Size by the dollars you will lose at the stop, see the chance a stop, target or limit entry is touched, and cut or add margin in one tap. On Pacifica your wallet signs every order; on Hyperliquid it authorises a key that can trade but never withdraw. Halley never holds funds.</p></div>
+      <div><div class="n num"><b>03</b>Insure</div><h3>Get paid if it happens</h3><p class="who">For traders who want to stay in the trade</p><p>Buy cover on your liquidation price, sized to your margin: from the trade check, from the daily cover ladder in one click, or from a Telegram alert in one tap. Each unit pays 1 mUSDC if the price touches the level before the close. Once it is touched, Halley stops selling that cover and pulls its liquidity, so nobody buys a known winner.</p></div>
+      <div><div class="n num"><b>04</b>Earn and guard</div><h3>Funding, with a guard on it</h3><p class="who">For carry traders and anyone holding leverage</p><p>Hold the side funding pays and hedge the price. A guard re-prices the liquidation every minute, adds margin or cuts both legs while the chance is small, and exits when funding turns and would cost more than the fees out. Afterwards, a court tells skill from luck on your real trades.</p></div>
     </div>
     <dl class="how-foot">
       <div><dt>Engine</dt><dd>The Halley model, checked on history. <a href="#record">Track record</a></dd></div>
@@ -420,7 +422,15 @@
   </section>
 </main>
 
-<footer><div class="wrap"><span>Halley</span><a href="https://t.me/HalleyLive_bot?startapp" target="_blank" rel="noopener">Telegram app</a><span>Solana devnet · test funds only</span><span class="sp"></span><span>Data by CoinGecko</span><span>Markets on pm-AMM</span><span>Not investment advice</span></div></footer>
+<footer><div class="wrap">
+  <div class="ft">
+    <div class="ft-b"><a class="ft-logo" href="/">Halley</a><p>The risk layer for perp traders: the chance of liquidation, a safer trade, cover on Solana and funding with a guard.</p><span class="ft-net"><i></i>Solana devnet · test funds only</span></div>
+    <nav><h4>Product</h4><a href="/app#check">Check a position</a><a href="/app#trade">Trade safer</a><a href="/app#cover">Insure</a><a href="/app#funding">Earn funding</a><a href="https://t.me/HalleyLive_bot?startapp" target="_blank" rel="noopener">Telegram app</a></nav>
+    <nav><h4>Proof</h4><a href="https://youtu.be/8sbT90W0Jtg" target="_blank" rel="noopener">Demo video</a><a href="/judge">Check it yourself</a><a href="/watch">Halley Watch</a><a href="#record">Track record</a><a href="#proof">Liquidations live</a><a href="#earn">Revenue</a></nav>
+    <nav><h4>Builders</h4><a href="/mcp/">Agents and MCP</a><a href="/mcp/#plans">Plans and limits</a><a href="/mcp/#connect">Connect your code</a><a href="https://github.com/grov442-cyber/halley" target="_blank" rel="noopener">Source</a></nav>
+  </div>
+  <div class="ft-l"><span>Prices: Pyth, CoinGecko</span><span>Venues: Phoenix, Jupiter, Pacifica, Hyperliquid</span><span>Markets on pm-AMM</span><span class="sp"></span><span>Not investment advice</span></div>
+</div></footer>
 
 <div class="scrim" id="scrim" aria-hidden="true">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt">

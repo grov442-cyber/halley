@@ -11,6 +11,13 @@ Live: **https://halley.live** · Telegram: **[@HalleyLive_bot](https://t.me/Hall
 
 Built after the Solana deadline, so listed apart; the 8 Dec submission is judged on what existed then.
 
+- **Prediction ledger, 17 Dec (after both hackathon deadlines).** Every position Halley prices at 30%+ to be
+  liquidated within a day is listed with the Solana devnet memo that holds its odds, written minutes after pricing
+  and a day before the outcome, then scored: touched or not, and what the trader did. 358 such forecasts so far, all
+  on chain; Halley said 56% on average, 50% were touched. Row by row at [halley.live/watch](https://halley.live/watch),
+  as JSON at `/api/watch/ledger`.
+- **[CALIBRATION.md](CALIBRATION.md)**, rebuilt from the live numbers by `ci/calibration.mjs` (no keys, public API
+  only): what Halley said against what happened, bin by bin with 95% intervals, misses and weak spots included.
 - **Pay at the touch, live.** On 11 Dec SOL touched an insured level; Halley's program read Pyth, recorded the touch
   on chain, and the holder sold YES to the program's reserve right away (4.41 mUSDC), before the market closed.
 - **Does a high number mean liquidation?** Every 6 hours Halley prices real open positions and scores them 24 hours

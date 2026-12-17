@@ -630,7 +630,11 @@ async function loadRecord() {
     if (!r.n) return;
     const bins = r.bins.filter(b => b.n);
     $('#ledger').innerHTML = `<div class="rel">${bins.map(b => `<div>priced ${Math.round(b.from * 100)}–${Math.round(b.to * 100)}%<b>${pct(b.happened, 0)} happened</b>${b.n} market${b.n > 1 ? 's' : ''}</div>`).join('')}</div>
-      <table><thead><tr><th>Market</th><th class="r">We priced YES</th><th class="r">Settled at</th><th class="r">Result</th><th class="r hide-m">Proof</th></tr></thead><tbody>${r.settled.map(m => `<tr data-pda="${m.pda}"><td>${esc(m.question)}</td><td class="r num">${pct(m.fair)}</td><td class="r num">${fmtPx(m.settlePrice)}</td><td class="r num st-${m.outcome}">${m.outcome.toUpperCase()}</td><td class="r hide-m small">${m.settleTx ? `<a class="lnk" href="https://solscan.io/tx/${esc(m.settleTx)}?cluster=devnet" target="_blank" rel="noopener" onclick="event.stopPropagation()">${esc(m.settleProof?.from ? `${m.settleProof.from}, ${m.settleProof.points ?? 1} pt` : 'settle tx')}</a>` : '—'}</td></tr>`).join('')}</tbody></table>`;
+      <table><thead><tr><th>Market</th><th class="r">We priced YES</th><th class="r">Settled at</th><th class="r">Result</th><th class="r hide-m">Proof</th></tr></thead><tbody>${r.settled.map((m, i) => `<tr data-pda="${m.pda}"${i >= 8 ? ' class="more" hidden' : ''}><td>${esc(m.question)}</td><td class="r num">${pct(m.fair)}</td><td class="r num">${fmtPx(m.settlePrice)}</td><td class="r num st-${m.outcome}">${m.outcome.toUpperCase()}</td><td class="r hide-m small">${m.settleTx ? `<a class="lnk" href="https://solscan.io/tx/${esc(m.settleTx)}?cluster=devnet" target="_blank" rel="noopener" onclick="event.stopPropagation()">${esc(m.settleProof?.from ? `${m.settleProof.from}, ${m.settleProof.points ?? 1} pt` : 'settle tx')}</a>` : '—'}</td></tr>`).join('')}</tbody></table>`;
+    if (r.settled.length > 8) {
+      $('#ledger').insertAdjacentHTML('beforeend', `<button class="btn btn-2 ledger-all" id="ledgerAll">Show all ${r.settled.length} settled</button>`);
+      $('#ledgerAll').onclick = e => { document.querySelectorAll('#ledger tr.more').forEach(t => t.hidden = false); e.currentTarget.remove(); };
+    }
     document.querySelectorAll('#ledger tr[data-pda]').forEach(t => t.addEventListener('click', () => openMarketView(t.dataset.pda)));
   } catch {}
 }
@@ -719,13 +723,14 @@ function renderCheck() {
   const f = [
     r.stop ? ['Stop ' + fmtPx(r.stop.price) + ' gets touched', pctS(r.stop.touch)] : null,
     r.target ? ['Target ' + fmtPx(r.target.price) + ' gets touched', pctS(r.target.touch)] : null,
-    r.targetFirst != null ? ['Target before stop', pctS(r.targetFirst)] : null,
+    r.targetFirst != null ? ['Target before stop', pctS(r.targetFirst) + (r.targetFirstDrift ? ' · with the engine\'s view' : '')] : null,
+    r.direction && r.direction.view !== 'none' ? ['Engine view on direction, ' + r.direction.tf, r.direction.proven ? `${r.direction.view}, ${pct(r.direction.pSide, 0)} · proven on history` : `${r.direction.view} · not proven yet, reference only`] : null,
     r.stopBeforeLiq === false ? ['Your stop sits past liquidation', 'liquidation comes first'] : null,
     ['Held for', holdText(r.days)],
     L.calibration?.coverage80 != null ? ['Honesty of the model', `80% ranges held ${pct(L.calibration.coverage80)} of ${Math.round(L.calibration.n / 1000)}K checks`] : ['Model', eng ? 'Halley engine' : 'open model on CoinGecko onchain history'],
   ].filter(Boolean);
   $('#ckFacts').innerHTML = f.map(([k, v]) => `<div><span>${esc(k)}</span><span class="num">${esc(v)}</span></div>`).join('');
-  const c = r.crowd;
+  const c = r.relativeStrength;
   $('#ckCrowdH').textContent = r.tail ? 'Long-tail check' : 'Market around it';
   const cgRows = cgFacts(r);
   $('#ckCrowd').innerHTML = (c ? [
@@ -736,7 +741,7 @@ function renderCheck() {
     ['Taker buys per sell', c.takerRatio?.toFixed(2)],
     ['Futures premium to spot', (c.premium * 100).toFixed(3) + '%'],
   ] : []).concat(cgRows).map(([k, v]) => `<div><span>${esc(k)}</span><span class="num">${esc(v ?? '—')}</span></div>`).join('') || `<div><span>No market data right now</span><span>—</span></div>`;
-  $('#ckTa').innerHTML = r.ta.length ? r.ta.map(s => `<div class="su"><b>${esc(s.figure)}</b> · ${esc(s.tf)} · ${esc(s.side)} · ${esc(s.verdict || '')}
+  $('#ckTa').innerHTML = r.ta.length ? r.ta.map(s => `<div class="su"><b>${esc(s.figure)}</b> · pattern, not proven · ${esc(s.tf)} · ${esc(s.side)} · ${esc(s.verdict || '')}
       <span class="h">${s.history?.n ? `On our history (${s.history.n} cases): ${s.history.targetHit != null ? 'target hit ' + pct(s.history.targetHit, 0) + ', stop hit ' + pct(s.history.stopHit, 0) + ', ' : ''}${s.history.expectancyR != null ? (s.history.expectancyR >= 0 ? '+' : '') + s.history.expectancyR.toFixed(2) + 'R a trade' : ''}` : 'Not enough history to judge this figure.'}</span></div>`).join('')
     : `<div class="t3">${eng ? 'No clear setup right now.' : 'Engine coins only.'}</div>`;
   openLine();
@@ -1248,6 +1253,7 @@ function renderQA() {
       <div><span>Touched in fact</span><b>${p1(a.happened)}</b><small>of the levels</small></div>
       <div><span>Better than no model</span><b class="${sk != null && sk < 0 ? 'v-hi' : ''}">${sk == null ? '—' : (sk > 0 ? '+' : '') + Math.round(sk * 100) + '%'}</b><small>Brier ${a.brier.toFixed(4)} vs ${a.refBrier.toFixed(4)}</small></div>
     </div>
+    ${!back && QA.separation ? qaSep(QA.separation) : ''}
     <div class="qa-g">
       <div class="qa-c">${qaChart(a.bins)}</div>
       <div class="qa-t">
@@ -1255,6 +1261,7 @@ function renderQA() {
         <table><thead><tr><th>We said</th><th class="r">Checks</th><th class="r">Average</th><th class="r">Happened</th><th class="r">Verdict</th></tr></thead><tbody>${binsRows}</tbody></table>
       </div>
     </div>
+    <details class="qa-more"><summary>Details: by term, by coin, surprises, the correction, how it is scored</summary>
     <div class="qa-x">
       <div class="qa-t"><h4>By term and side</h4><table><thead><tr><th>Slice</th><th class="r">Checks</th><th class="r">Said</th><th class="r">Happened</th><th class="r">vs no model</th></tr></thead><tbody>${sliceRows}</tbody></table></div>
       <div class="qa-t"><h4>By coin</h4><table><thead><tr><th>Coin</th><th class="r">Checks</th><th class="r">Said</th><th class="r">Happened</th><th class="r">vs no model</th></tr></thead><tbody>${assetRows}</tbody></table></div>
@@ -1264,9 +1271,18 @@ function renderQA() {
       <div><h4>Held although we said over 60%</h4><ul>${g.noShows.length ? g.noShows.map(x => `<li><span>${lvl(x)}</span><b>${p1(x.p)}</b></li>`).join('') : '<li><span>None so far.</span></li>'}</ul></div>
     </div>
     ${qaRecal(back ? 'open' : qaModel)}
+    <p class="qa-note">How it is scored. Levels at ${m.levels[24].map(v => v * 100 + '%').join(', ')} up and down for 24 hours and ${m.levels[168].map(v => v * 100 + '%').join(', ')} for 7 days. A level counts as touched if any hourly high or low from CoinGecko reaches it, the same rule policies settle on. "Better than no model" compares the Brier score with a reference that, in hindsight, always says the share of levels that got touched at that distance and term, up or down alike. Beating it is a high bar; above zero means the odds carry real information about each case. The bars around each dot are the 90% range the result could land in by chance; a verdict is given only with 15 or more checks.${back ? ' The engine itself cannot be replayed: for the coins it models it always prices from its latest data, so it is tested only live.' : ''}</p></details>
     ${!back && QA.commits?.c ? `<p class="qa-note">Pre-registered on Solana: ${QA.commits.n.toLocaleString('en')} live checks in ${QA.commits.c} memo transactions, each sent before any of its checks could be scored. <a class="lnk" target="_blank" rel="noopener" href="https://solscan.io/tx/${esc(QA.commits.tx)}?cluster=devnet">Latest memo</a> · <a class="lnk" target="_blank" rel="noopener" href="/api/commits/${QA.commits.last}">its checks, to hash yourself</a></p>` : ''}
-    <p class="qa-note">How it is scored. Levels at ${m.levels[24].map(v => v * 100 + '%').join(', ')} up and down for 24 hours and ${m.levels[168].map(v => v * 100 + '%').join(', ')} for 7 days. A level counts as touched if any hourly high or low from CoinGecko reaches it, the same rule policies settle on. "Better than no model" compares the Brier score with a reference that, in hindsight, always says the share of levels that got touched at that distance and term, up or down alike. Beating it is a high bar; above zero means the odds carry real information about each case. The bars around each dot are the 90% range the result could land in by chance; a verdict is given only with 15 or more checks.${back ? ' The engine itself cannot be replayed: for the coins it models it always prices from its latest data, so it is tested only live.' : ''}</p>`;
+`;
   if (!back) seg($('#qaModel'), b => { qaModel = b.dataset.d; renderQA(); });
+}
+function qaSep(s) {
+  const g = s.groups;
+  return `<div class="qa-sep"><h4>Real positions: does a high number mean liquidation?</h4>
+    <p class="t3">${s.n} liquidation levels of real Jupiter and Phoenix traders, priced by Halley a day ahead, then checked on the price path.</p>
+    <div class="qa-sep-g">${g.map(x => `<div><span>We said ${Math.round(x.from * 100)}–${Math.round(x.to * 100)}%</span><b>${x.happened == null ? '—' : pct(x.happened, 0)}</b><small>reached liquidation · ${x.n} positions</small></div>`).join('')}
+      <div><span>Ranking (AUC)</span><b>${s.auc == null ? '—' : s.auc.toFixed(2)}</b><small>0.5 = a coin flip, 1 = perfect</small></div></div>
+    <p class="qa-note">One position can appear in several 6-hour rounds, so the cases are not fully independent. Raw odds, before any correction. Every case is in <a class="lnk" href="/api/checks.csv?run=pos">checks.csv</a>.</p></div>`;
 }
 if (!APP) { loadQA(); setInterval(() => { if (!document.hidden) loadQA(); }, 5 * 60e3); }
 
@@ -1518,7 +1534,7 @@ function renderProfile() {
     <small class="t3">Paid from this wallet to the Halley treasury, one signature.</small></div>`;
   const pays = P.payments ?? [];
   $('#acPays').innerHTML = `<div class="ac-h"><h3>Payments</h3><span class="t3 small">from this wallet to the treasury</span></div>${pays.length
-    ? `<table><thead><tr><th>Date</th><th>For</th><th class="r">Amount</th><th class="r">Transaction</th></tr></thead><tbody>${pays.map(x => `<tr><td class="num">${new Date(x.at).toLocaleDateString(LOC, { day: 'numeric', month: 'short', year: 'numeric' })}</td><td>Pro, 30 days${x.until ? ` · to ${new Date(x.until).toLocaleDateString(LOC, { day: 'numeric', month: 'short' })}` : ''}</td><td class="r num">${mu(x.amount)} mUSDC</td><td class="r"><a class="lnk" href="https://solscan.io/tx/${esc(x.tx)}?cluster=devnet" target="_blank" rel="noopener">${esc(short(x.tx))}</a></td></tr>`).join('')}</tbody></table>`
+    ? `<table><thead><tr><th>Date</th><th>For</th><th class="r">Amount</th><th class="r">Transaction</th></tr></thead><tbody>${pays.map(x => `<tr><td class="num">${new Date(x.at).toLocaleDateString(LOC, { day: 'numeric', month: 'short', year: 'numeric' })}</td><td>${({ 'mcp-basic': 'Agents Basic, 30 days', 'mcp-builder': 'Agents Builder, 30 days', 'mcp-topup': 'Agents, 10,000 calls' })[x.kind] ?? 'Pro, 30 days'}${x.until ? ` · to ${new Date(x.until).toLocaleDateString(LOC, { day: 'numeric', month: 'short' })}` : ''}</td><td class="r num">${mu(x.amount)} mUSDC</td><td class="r"><a class="lnk" href="https://solscan.io/tx/${esc(x.tx)}?cluster=devnet" target="_blank" rel="noopener">${esc(short(x.tx))}</a></td></tr>`).join('')}</tbody></table>`
     : '<div class="ac-empty">No payments yet. Free needs none; Pro is paid here, one signature, in mUSDC.</div>'}
     <div class="pl-cmp"><div><b>Free</b><span>5 watched wallets</span><span>checks every 5 minutes</span><span>alerts on the site and in Telegram</span></div><div class="pro"><b>Pro · ${P.plan.price} mUSDC / 30 days</b><span>25 watched wallets</span><span>checks every minute</span><span>everything in Free</span></div></div>`;
   $('#plGo').onclick = async ev => {
@@ -1531,6 +1547,52 @@ function renderProfile() {
       await loadAccount(); refreshBal();
     } catch (e) { toast(mErr(e)); b.disabled = false; b.textContent = was; }
   };
+  acMcp();
+}
+
+/* keys for agents and code: plan, keys, use. The key is shown once, Halley keeps only its hash. */
+async function acMcp(fresh) {
+  const box = $('#acMcp'); if (!box) return;
+  let M; try { M = fresh?.plans ? fresh : await api('/api/account/mcp'); } catch { box.innerHTML = ''; return; }
+  const d = s => s ? new Date(s).toLocaleDateString(LOC, { day: 'numeric', month: 'short' }) : '';
+  const on = M.plan === 'basic' || M.plan === 'builder', L = M.limits, n = x => Number(x).toLocaleString('en');
+  const cfg = k => `{
+  "mcpServers": {
+    "halley": {
+      "type": "http",
+      "url": "${M.endpoint}",
+      "headers": { "Authorization": "Bearer ${k}" }
+    }
+  }
+}`;
+  box.innerHTML = `<div class="ac-h"><h3>Keys for agents</h3><span class="ac-badge ${on ? 'pro' : ''}">${on ? `${esc(M.name)} until ${d(M.until)}` : 'No plan'}</span></div>
+    ${fresh?.key ? `<div class="mk-new"><b>Your new key. Copy it now: Halley keeps only its hash.</b><code class="num">${esc(fresh.key)}</code>
+      <button class="btn btn-2" data-copy="${esc(fresh.key)}">Copy key</button><pre class="num">${esc(cfg(fresh.key))}</pre><button class="btn btn-2" data-copy="${esc(cfg(fresh.key))}">Copy MCP config</button></div>` : ''}
+    ${on ? `<ul class="pl-f"><li><svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></svg><span>${n(L.day + (M.extra || 0))} calls a day, ${L.min} a minute</span><small>${M.extra ? `incl. ${n(M.extra)} bought` : ''}</small></li>
+      <li><svg viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></svg><span>${L.keys} key${L.keys > 1 ? 's' : ''}, ${L.hooks} webhook${L.hooks > 1 ? 's' : ''}</span><small>${M.hooks} in use</small></li></ul>
+      <table class="mk-keys"><tbody>${M.keys.map(k => `<tr><td><b>${esc(k.name || 'key')}</b> <span class="t3 num">${esc(k.prefix)}…</span></td><td class="r num">${n(k.today)} today</td><td class="r"><button class="lnk" data-rev="${k.id}">Revoke</button></td></tr>`).join('') || '<tr><td class="t3">No key yet.</td></tr>'}</tbody></table>
+      <div class="pl-cta">${M.keys.length < L.keys ? '<button class="btn btn-acc" id="mkNew">Create a key</button>' : ''}
+      <button class="btn btn-2" data-pay="${M.plan}">Extend 30 days · ${M.plans[M.plan].price} mUSDC</button>
+      ${M.plan === 'basic' ? `<button class="btn btn-2" data-pay="builder">Switch to Builder · ${M.plans.builder.price} mUSDC</button>` : ''}
+      <button class="btn btn-2" data-pay="topup">+${n(M.topup.calls)} calls · ${M.topup.price} mUSDC</button>
+      <small class="t3">Endpoint <span class="num">${esc(M.endpoint)}</span>. How to connect: <a class="lnk" href="/mcp/">halley.live/mcp</a></small></div>`
+    : `<div class="pl-cmp"><div><b>Basic · ${M.plans.basic.price} mUSDC / 30 days</b><span>${n(M.plans.basic.day)} calls a day, ${M.plans.basic.min} a minute</span><span>all 6 tools, hosted endpoint</span><span>1 key, 1 webhook</span><span class="t3">included with Pro</span></div>
+      <div class="pro"><b>Builder · ${M.plans.builder.price} mUSDC / 30 days</b><span>${n(M.plans.builder.day)} calls a day, ${M.plans.builder.min} a minute</span><span>plus wallet watch with webhooks</span><span>5 keys, 10 webhooks</span></div></div>
+      <div class="pl-cta"><button class="btn btn-acc" data-pay="basic">Get Basic · ${M.plans.basic.price} mUSDC</button><button class="btn btn-2" data-pay="builder">Get Builder · ${M.plans.builder.price} mUSDC</button>
+      <small class="t3">Your wallet is already verified by signing in. Pay once, then create a key. <a class="lnk" href="/mcp/">What you get</a></small></div>`}`;
+  box.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => navigator.clipboard.writeText(b.dataset.copy).then(() => toast('Copied')));
+  box.querySelectorAll('[data-rev]').forEach(b => b.onclick = async () => { if (!confirm('Revoke this key? Agents using it stop working.')) return; try { acMcp(await api('/api/account/mcp/revoke', { method: 'POST', body: JSON.stringify({ id: +b.dataset.rev }) })); } catch (e) { toast(mErr(e)); } });
+  const nk = $('#mkNew'); if (nk) nk.onclick = async () => { nk.disabled = true; try { acMcp(await api('/api/account/mcp/key', { method: 'POST', body: JSON.stringify({ name: 'agent' }) })); } catch (e) { toast(mErr(e)); nk.disabled = false; } };
+  box.querySelectorAll('[data-pay]').forEach(b => b.onclick = async () => {
+    const was = b.textContent; b.disabled = true; b.textContent = 'Waiting for your signature…';
+    try {
+      const prep = await api('/api/account/mcp/pay', { method: 'POST', body: JSON.stringify({ plan: b.dataset.pay }) });
+      b.textContent = 'Paying on Solana…';
+      const r = await signAndSend(prep);
+      toast(r.topup ? `+${n(r.topup)} calls added` : `${b.dataset.pay === 'builder' ? 'Builder' : 'Basic'} is on until ${d(r.until)}`);
+      await loadAccount(); refreshBal();
+    } catch (e) { toast(mErr(e)); b.disabled = false; b.textContent = was; }
+  });
 }
 
 /* proof: live figures, each linked to the data or transaction behind it */

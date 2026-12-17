@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halley Watch · real perp positions, scored</title>
+<meta name="description" content="Every hour Halley records the open BTC, SOL and ETH positions of about 270 public perp wallets, what their owners did and what happened, next to the odds Halley gave before.">
+<link rel="icon" href="/favicon.svg">
+<meta name="theme-color" content="#111114">
+<script src="/theme.js?v=1"></script>
+<link rel="stylesheet" href="/theme.css?v=2">
+<style>
+html[data-theme=light]:root{--bg:#F2F2EF;--bg2:#FFFFFF;--bg3:#F4F4F1;--ink:#111113;--ink2:#4A4A51;--ink3:#66666E;--acc:#C2410C;--ok:#1E8A5A;--bad:#C23B45;--line:rgba(17,17,19,.1);color-scheme:light}
+:root{--bg:#0d0e10;--bg2:#15171a;--bg3:#1d2024;--ink:#eceef0;--ink2:#a7adb4;--ink3:#727982;--acc:#ff6b3d;--ok:#4fc28b;--bad:#e5626a;--line:#262a2f}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
+.w{max-width:1040px;margin:0 auto;padding:32px 20px 80px}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:28px}
+.logo{display:flex;align-items:center;gap:8px;font-weight:500;font-size:17px;letter-spacing:-.02em;color:var(--ink)}.logo svg{width:20px;height:20px}.logo:hover{text-decoration:none}.hd-r{display:flex;align-items:center;gap:14px}
+h1{font-size:30px;line-height:1.2;margin:0 0 8px}h2{font-size:19px;margin:0 0 4px}
+.lead{color:var(--ink2);max-width:760px;margin:0 0 24px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:14px}
+.card{background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:18px;min-width:0;overflow-x:auto}
+.card.wide{grid-column:1/-1}
+.n{font:600 12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink3);letter-spacing:.04em;margin-bottom:6px}
+.big{font:600 28px ui-monospace,SFMono-Regular,Menlo,monospace;margin:6px 0}
+.t2{color:var(--ink2)}.t3{color:var(--ink3);font-size:13px}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;word-break:break-all}
+.ok{color:var(--ok)}.bad{color:var(--bad)}
+table{width:100%;border-collapse:collapse;font-size:13.5px}th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--ink3);font-weight:500;font-size:12px}
+.kv{display:grid;grid-template-columns:minmax(96px,160px) minmax(0,1fr);gap:4px 12px;font-size:13.5px}.kv>*{min-width:0;overflow-wrap:anywhere}.kv span:nth-child(odd){color:var(--ink3)}
+pre{background:var(--bg3);border-radius:10px;padding:12px;overflow:auto;font-size:12.5px;margin:8px 0 0}
+.pill{display:inline-block;padding:1px 8px;border-radius:99px;background:var(--bg3);font-size:12px;color:var(--ink2)}
+.sec{margin-top:34px}
+</style>
+</head>
+<body>
+<div class="w">
+  <header><a class="logo" href="/" aria-label="Halley home"><svg viewBox="0 0 20 20" aria-hidden="true"><defs><linearGradient id="lg" x1="1" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#FF6A3D"/><stop offset="1" stop-color="#FF6A3D" stop-opacity="0"/></linearGradient></defs><path d="M2 4 L14.2 12.6 L12.6 14.2 Z" fill="url(#lg)"/><circle cx="14.5" cy="14.5" r="3.5" fill="#FF6A3D"/></svg>Halley</a><span class="hd-r"><a href="/app">Open the app →</a><button class="theme-btn" id="theme" aria-label="Switch theme">
+    <svg class="icon moon" viewBox="0 0 16 16"><path d="M13.5 9.5A5.5 5.5 0 0 1 6.5 2.5a5.5 5.5 0 1 0 7 7Z"/></svg>
+    <svg class="icon sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/></svg>
+  </button></span></header>
+  <h1>Halley Watch</h1>
+  <p class="lead">Every hour Halley records the open BTC, SOL and ETH perp positions of public wallets (Hyperliquid's busiest accounts, top Jupiter and Phoenix traders), what their owners did, and what happened to them, next to the chance of liquidation Halley gave before. Positions, not people: no addresses are published. Live from <a href="/api/watch">/api/watch</a>.</p>
+  <div class="grid">
+    <div class="card"><div class="n">WALLETS WATCHED</div><div class="big" id="wW">—</div><div class="t2" id="wW2">—</div></div>
+    <div class="card"><div class="n">OPEN POSITIONS, LAST HOUR</div><div class="big" id="wP">—</div><div class="t2" id="wP2">—</div></div>
+    <div class="card"><div class="n">AFTER A HIGH NUMBER (30%+)</div><div class="big" id="wS">—</div><div class="t2" id="wS2">—</div></div>
+  </div>
+  <div class="sec"><h2>Public warnings and how they ended</h2><p class="t3">Positions Halley warned about in public. Each is checked 24 hours after it was priced: was the liquidation price touched (15-minute candles), and what the position did. Misses stay on this list.</p></div>
+  <div class="card wide"><table id="wA"><tr><td class="t3">loading…</td></tr></table></div>
+  <div class="sec"><h2>Every high number, on Solana before the outcome</h2><p class="t3">Each position Halley prices at 30% or more to be liquidated within 24 hours. Minutes after the round, the odds are hashed into a memo transaction on Solana devnet, so they are on record before anyone knows how it ends. A day later CoinGecko's hourly price path says whether the liquidation price was touched. Each round is its own forecast: a position that stays at risk appears once per round. Check any row: open the commit, hash its lines with SHA-256, compare with the memo. Live from <a href="/api/watch/ledger">/api/watch/ledger</a>.</p></div>
+  <div class="card wide"><p class="t2" id="wLs">loading…</p><table id="wL"><tr><td class="t3">loading…</td></tr></table></div>
+  <div class="sec"><h2>Positions that ended, by what Halley said before</h2><p class="t3">A position counts once it is gone: liquidated or closed by its owner. Halley's chance of liquidation within 24 hours, given at most 30 hours before. A liquidation is taken from the venue when it says so (Hyperliquid marks the fills of the liquidated account); otherwise from the price path against the last liquidation price.</p></div>
+  <div class="card wide"><table id="wB"><tr><td class="t3">loading…</td></tr></table></div>
+  <div class="sec"><h2>What traders did, last 7 days</h2></div>
+  <div class="card wide"><table id="wE"><tr><td class="t3">loading…</td></tr></table></div>
+  <div class="sec"><h2>Latest liquidations and rescues</h2></div>
+  <div class="card wide"><table id="wR"><tr><td class="t3">loading…</td></tr></table></div>
+  <p class="t3 sec">Early record: started 11 Dec 2026. Read the numbers with their counts; small groups move a lot. <a href="/judge">Everything else Halley claims, with the place to check it</a>.</p>
+</div>
+<script>
+const $ = s => document.querySelector(s);
+const pct = x => x == null ? '—' : (x * 100).toFixed(x < 0.1 ? 1 : 0) + '%';
+const usd = x => x == null ? '—' : x >= 1e9 ? '$' + (x / 1e9).toFixed(2) + 'B' : x >= 1e6 ? '$' + (x / 1e6).toFixed(1) + 'M' : x >= 1e3 ? '$' + (x / 1e3).toFixed(0) + 'K' : '$' + x.toFixed(0);
+const ago = t => { const s = Math.max(0, (Date.now() - new Date(t)) / 1e3); return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 172800 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; };
+const KIND = { opened: 'Opened', increased: 'Added size', reduced: 'Cut size', margin_added: 'Added margin', margin_pulled: 'Pulled margin', closed: 'Closed', liquidated: 'Liquidated' };
+fetch('/api/watch').then(r => r.json()).then(d => {
+  $('#wW').textContent = d.registry.wallets; $('#wW2').textContent = d.registry.hl + ' on Hyperliquid, the rest on Solana venues';
+  $('#wP').textContent = usd(d.snapshots.open_usd); $('#wP2').textContent = d.snapshots.n + ' position snapshots in 7 days, last ' + ago(d.snapshots.last);
+  const h = d.highOddsAfter || {}; $('#wS').textContent = h.n ? Math.round(100 * h.safer / h.n) + '%' : '—';
+  $('#wS2').textContent = h.n ? `of ${h.n} moves after a 30%+ number were safer: cut size, added margin or closed` : 'no moves yet';
+  const FATE = { liquidated: 'Liquidated', closed: 'Closed by owner', reduced: 'Cut size', margin_added: 'Added margin', still_open: 'Still open after 24 h', unknown: 'Not seen again' };
+  const num = x => x == null ? '—' : '$' + Number(x).toLocaleString('en-US', { maximumFractionDigits: x < 100 ? 2 : 0 });
+  const utc = t => new Date(t).toISOString().slice(5, 16).replace('T', ' ').replace(/^(\d\d)-(\d\d)/, '$2.$1') + ' UTC';
+  const A = d.warnings || [], S = A.filter(w => w.settled_at), hits = S.filter(w => w.touched).length;
+  $('#wA').innerHTML = A.length ? '<tr><th>Priced</th><th>Position</th><th>Liquidation</th><th>Halley, 24 h</th><th>Touched?</th><th>Position after</th></tr>' + A.map(w => `<tr><td>${utc(w.snap_at)}</td><td>${w.coin} ${w.side} · ${w.venue} · ${usd(w.size_usd)} at ${Math.round(w.leverage)}x</td><td class="mono">${num(w.liq_price)}</td><td class="mono">${pct(w.p24)}</td><td>${!w.settled_at ? '<span class="t3">pending</span>' : w.touched ? 'Yes, ' + utc(w.touched_at) : 'No (closest ' + num(w.low) + ')'}</td><td>${!w.settled_at ? '<span class="t3">pending</span>' : (FATE[w.fate] || w.fate) + (w.fate_at ? ' <span class="t3">' + utc(w.fate_at) + '</span>' : '')}</td></tr>`).join('') + `<tr><td colspan="6" class="t3">${S.length ? `${hits} of ${S.length} settled warnings touched. Too few to call it a record.` : 'None settled yet.'}</td></tr>` : '<tr><td class="t3">No public warnings yet.</td></tr>';
+  const B = d.byOdds || [];
+  $('#wB').innerHTML = B.length ? '<tr><th>Halley said</th><th>Ended</th><th>Liquidated</th><th>Closed by owner</th><th>Liquidated, share</th></tr>' + B.map(b => `<tr><td>${b.band}</td><td>${b.gone}</td><td>${b.liquidated}</td><td>${b.closed}</td><td class="mono">${pct(b.gone ? b.liquidated / b.gone : null)}</td></tr>`).join('') : '<tr><td class="t3">No ended positions with a number yet.</td></tr>';
+  const E = d.events7d || [];
+  $('#wE').innerHTML = '<tr><th>What happened</th><th>Count</th></tr>' + E.map(e => `<tr><td>${KIND[e.kind] || e.kind}</td><td class="mono">${e.n}</td></tr>`).join('');
+  const R = d.recent || [];
+  $('#wR').innerHTML = R.length ? '<tr><th>When</th><th>Position</th><th>What</th><th>Size</th><th>Halley said before</th></tr>' + R.map(e => `<tr><td>${ago(e.at)}</td><td>${e.coin} ${e.side} · ${e.venue}</td><td>${KIND[e.kind] || e.kind}${e.how && e.kind === 'liquidated' ? ' <span class="t3">(' + e.how + ')</span>' : ''}</td><td class="mono">${usd(e.size_before)}</td><td class="mono">${pct(e.p24_before)}</td></tr>`).join('') : '<tr><td class="t3">Nothing yet.</td></tr>';
+}).catch(() => { $('#wB').innerHTML = '<tr><td class="t3">Could not load. Try again in a minute.</td></tr>'; });
+fetch('/api/watch/ledger').then(r => r.json()).then(d => {
+  const utc = t => new Date(t).toISOString().slice(5, 16).replace('T', ' ').replace(/^(\d\d)-(\d\d)/, '$2.$1') + ' UTC';
+  const t = d.total || {}, L = d.rows || [];
+  const AFTER = { liquidated: 'Liquidated', closed: 'Closed by owner', reduced: 'Cut size', margin_added: 'Added margin' };
+  $('#wLs').innerHTML = t.n ? `<span>${t.n} forecasts at 30%+, ${t.sealed} of them on Solana.</span> <span>` + (t.settled ? `Settled: ${t.settled}. Halley said ${pct(t.said)} on average, the liquidation price was touched in ${pct(t.touched / t.settled)} (${t.touched}). The venue liquidated ${t.liquidated} of them; the rest were saved, closed or reached the price without a liquidation logged.` : 'None settled yet.') + '</span>' : 'No forecasts at 30%+ yet.';
+  const tx = r => r.tx ? `<a href="https://explorer.solana.com/tx/${r.tx}?cluster=devnet" target="_blank" rel="noopener">memo</a> · <a href="/api/commits/${r.commit_id}" target="_blank">lines</a> <span class="t3">#${r.check_id}</span>` : '<span class="t3">next commit</span>';
+  const out = r => r.touched == null ? '<span class="t3">pending</span>' : r.touched ? 'Yes' : 'No';
+  const aft = r => r.fate ? (AFTER[r.fate] || r.fate) + ' <span class="t3">' + utc(r.fate_at) + '</span>' : r.touched == null ? '<span class="t3">pending</span>' : '<span class="t3">no change logged</span>';
+  $('#wL').innerHTML = L.length ? '<tr><th>Priced</th><th>Position</th><th>Halley, 24 h</th><th>On Solana</th><th>Touched?</th><th>Position after</th></tr>' + L.slice(0, 60).map(r => `<tr><td>${utc(r.check_at)}</td><td>${r.coin} ${r.side} · ${r.venue} · ${usd(r.size_usd)} at ${Math.round(r.leverage)}x</td><td class="mono">${pct(r.p24)}</td><td>${tx(r)}</td><td>${out(r)}</td><td>${aft(r)}</td></tr>`).join('') : '<tr><td class="t3">Nothing yet.</td></tr>';
+}).catch(() => { $('#wLs').textContent = 'Could not load. Try again in a minute.'; });
+</script>
+</body>
+</html>

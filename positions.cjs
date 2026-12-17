@@ -118,7 +118,13 @@ async function phoenix(owner) {
   return out;
 }
 /** Recent Phoenix liquidations on a market: fills Phoenix marks as liquidation, backstop or ADL, grouped by transaction. */
+// Phoenix answers 429 when asked too often: keep the last good list per coin and serve it while Phoenix is busy
+const phxLiqLast = new Map();
 async function phoenixLiquidations(sym = "SOL", pages = 2) {
+  try { const v = await phoenixLiquidationsLive(sym, pages); phxLiqLast.set(sym, v); return v; }
+  catch (e) { const v = phxLiqLast.get(sym); if (v) return v; throw e; }
+}
+async function phoenixLiquidationsLive(sym, pages) {
   const by = new Map();
   let cursor = null;
   for (let i = 0; i < pages; i++) {

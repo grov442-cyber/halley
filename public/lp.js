@@ -164,3 +164,18 @@ if (/^\/(app|m)(\/|$)/.test(location.pathname)) {
   loadPools();
   setInterval(() => { if (!document.hidden && $('#lpPools')?.classList.contains('v-on')) loadPools(true); }, 60e3);
 }
+
+/* Phoenix strip under the hero: last 24 h of liquidations and what Halley said before the biggest one */
+(async () => {
+  const el = $('#phxStrip'); if (!el) return;
+  try {
+    const d = await fetch('/api/phoenix/digest').then(r => r.ok ? r.json() : null);
+    if (!d || !d.events) return;
+    const k = v => v >= 1000 ? '$' + (v / 1000).toFixed(1) + 'K' : '$' + Math.round(v);
+    $('#phxN').textContent = `${d.events} events · ${k(d.notional)}`;
+    const b = d.biggest, h = b && b.halley;
+    $('#phxT').textContent = b ? `Biggest: ${b.coin} ${b.side} ${k(b.notional)} at $${Math.round(b.price).toLocaleString('en-US')}.` +
+      (h ? ` ${h.beforeH.toFixed(1)} h before, Halley put a move to $${h.level >= 100 ? h.level.toFixed(0) : h.level.toFixed(2)} at ${Math.round(h.p * 100)}% (its nearest published level).` : '') : '';
+    el.hidden = false;
+  } catch {}
+})();

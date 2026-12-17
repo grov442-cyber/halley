@@ -6,17 +6,21 @@
 <title>Halley · for judges: check it yourself</title>
 <meta name="description" content="Everything Halley claims, with the link to check it: its own Solana program, Pyth-resolved markets, sealed forecasts, live accuracy, Phoenix.">
 <link rel="icon" href="/favicon.svg">
+<meta name="theme-color" content="#111114">
+<script src="/theme.js?v=1"></script>
+<link rel="stylesheet" href="/theme.css?v=2">
 <style>
+html[data-theme=light]:root{--bg:#F2F2EF;--bg2:#FFFFFF;--bg3:#F4F4F1;--ink:#111113;--ink2:#4A4A51;--ink3:#66666E;--acc:#C2410C;--ok:#1E8A5A;--bad:#C23B45;--line:rgba(17,17,19,.1);color-scheme:light}
 :root{--bg:#0d0e10;--bg2:#15171a;--bg3:#1d2024;--ink:#eceef0;--ink2:#a7adb4;--ink3:#727982;--acc:#ff6b3d;--ok:#4fc28b;--bad:#e5626a;--line:#262a2f}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 a{color:var(--acc);text-decoration:none}a:hover{text-decoration:underline}
 .w{max-width:1040px;margin:0 auto;padding:32px 20px 80px}
 header{display:flex;justify-content:space-between;align-items:center;margin-bottom:28px}
-.logo{font-weight:700;font-size:18px;color:var(--ink)}.logo b{color:var(--acc)}
+.logo{display:flex;align-items:center;gap:8px;font-weight:500;font-size:17px;letter-spacing:-.02em;color:var(--ink)}.logo svg{width:20px;height:20px}.logo:hover{text-decoration:none}.hd-r{display:flex;align-items:center;gap:14px}
 h1{font-size:30px;line-height:1.2;margin:0 0 8px}h2{font-size:19px;margin:0 0 4px}
 .lead{color:var(--ink2);max-width:760px;margin:0 0 24px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
-.card{background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:18px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:14px}
+.card{background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:18px;min-width:0;overflow-x:auto}
 .card.wide{grid-column:1/-1}
 .n{font:600 12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink3);letter-spacing:.04em;margin-bottom:6px}
 .big{font:600 28px ui-monospace,SFMono-Regular,Menlo,monospace;margin:6px 0}
@@ -25,7 +29,7 @@ h1{font-size:30px;line-height:1.2;margin:0 0 8px}h2{font-size:19px;margin:0 0 4p
 .ok{color:var(--ok)}.bad{color:var(--bad)}
 table{width:100%;border-collapse:collapse;font-size:13.5px}th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:top}
 th{color:var(--ink3);font-weight:500;font-size:12px}
-.kv{display:grid;grid-template-columns:160px 1fr;gap:4px 12px;font-size:13.5px}.kv span:nth-child(odd){color:var(--ink3)}
+.kv{display:grid;grid-template-columns:minmax(96px,160px) minmax(0,1fr);gap:4px 12px;font-size:13.5px}.kv>*{min-width:0;overflow-wrap:anywhere}.kv span:nth-child(odd){color:var(--ink3)}
 pre{background:var(--bg3);border-radius:10px;padding:12px;overflow:auto;font-size:12.5px;margin:8px 0 0}
 .pill{display:inline-block;padding:1px 8px;border-radius:99px;background:var(--bg3);font-size:12px;color:var(--ink2)}
 .sec{margin-top:34px}
@@ -33,7 +37,10 @@ pre{background:var(--bg3);border-radius:10px;padding:12px;overflow:auto;font-siz
 </head>
 <body>
 <div class="w">
-  <header><a class="logo" href="/"><b>●</b> Halley</a><a href="/">Open the app →</a></header>
+  <header><a class="logo" href="/" aria-label="Halley home"><svg viewBox="0 0 20 20" aria-hidden="true"><defs><linearGradient id="lg" x1="1" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#FF6A3D"/><stop offset="1" stop-color="#FF6A3D" stop-opacity="0"/></linearGradient></defs><path d="M2 4 L14.2 12.6 L12.6 14.2 Z" fill="url(#lg)"/><circle cx="14.5" cy="14.5" r="3.5" fill="#FF6A3D"/></svg>Halley</a><span class="hd-r"><a href="/app">Open the app →</a><button class="theme-btn" id="theme" aria-label="Switch theme">
+    <svg class="icon moon" viewBox="0 0 16 16"><path d="M13.5 9.5A5.5 5.5 0 0 1 6.5 2.5a5.5 5.5 0 1 0 7 7Z"/></svg>
+    <svg class="icon sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/></svg>
+  </button></span></header>
   <h1>Check it yourself</h1>
   <p class="lead">Every claim Halley makes, with the place to verify it. Numbers on this page are live: they load from Halley's public API and from Solana devnet when you open it. Solana devnet, test funds only.</p>
 
@@ -75,7 +82,7 @@ const lnk = (href, t) => `<a href="${esc(href)}" target="_blank" rel="noopener">
 const short = a => a ? a.slice(0, 4) + '…' + a.slice(-4) : '—';
 const px = v => v == null ? '—' : v >= 1000 ? '$' + Math.round(v).toLocaleString('en') : '$' + Number(v).toPrecision(5);
 const get = u => fetch(u).then(r => r.ok ? r.json() : null).catch(() => null);
-const ago = t => { const s = (Date.now() - new Date(t)) / 1e3; return s < 90 ? Math.round(s) + ' s ago' : s < 5400 ? Math.round(s / 60) + ' min ago' : Math.round(s / 3600) + ' h ago'; };
+const ago = t => { const s = Math.max(0, (Date.now() - new Date(t)) / 1e3); return s < 5 ? 'just now' : s < 90 ? Math.round(s) + ' s ago' : s < 5400 ? Math.round(s / 60) + ' min ago' : Math.round(s / 3600) + ' h ago'; };
 
 get('/api/guard').then(g => {
   if (!g) return;

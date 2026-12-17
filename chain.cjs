@@ -248,8 +248,19 @@ async function thinMarket(pda, frac = 0.5) {
   if (take.isZero()) return { note: "too small", got: 0 };
   const before = await tokenBalance(kp.publicKey, USDC_MINT);
   const sig = await c.send.withdrawLiquidity(market, take);
+  await redeemPairs(pda).catch(() => null);   // the withdrawal comes back as YES + NO: burn the pairs back into mUSDC
   const after = await tokenBalance(kp.publicKey, USDC_MINT);
   return { note: "thinned", tx: typeof sig === "string" ? sig : null, got: after - before };
+}
+/** Burn every YES+NO pair the builder holds in a market back into mUSDC (1 pair = 1 mUSDC). */
+async function redeemPairs(pda) {
+  const c = signer(), kp = keypair(), market = pk(pda);
+  const raw = async mint => { try { return BigInt((await connection.getTokenAccountBalance(getAssociatedTokenAddressSync(mint, kp.publicKey))).value.amount); } catch { return 0n; } };
+  const [y, n] = await Promise.all([raw(c.yesMint(market)), raw(c.noMint(market))]);
+  const pairs = y < n ? y : n;
+  if (pairs < 10000n) return { pairs: 0 };
+  const sig = await c.send.redeemPair(market, Number(pairs));
+  return { pairs: Number(pairs) / 1e6, tx: typeof sig === "string" ? sig : null };
 }
 
 async function closeMarket(pda) {
@@ -411,5 +422,5 @@ async function renewBuy(user, pda, amount) {
     createTransferCheckedInstruction(myYes, yesMint, userYes, kp.publicKey, got, 6)), [kp], { commitment: "confirmed" });
   return { pullSig, sendSig, yes: Number(got) / 1e6 };
 }
-module.exports = { buildApprove, allowance, renewBuy, depositLiquidity, keypair, connection, thinMarket, exitClock, keeperNudge, treasuryUsdc, memo, closeMarket, reclaimMarket, grantUsdc, buildPacificaFund, PAC_USDC: PAC_USDC.toBase58(), PROGRAM_ID: PROGRAM_ID.toBase58(), USDC_MINT: USDC_MINT.toBase58(), builderStatus, topUpBuilder, faucet, treasury, buildPayment,
+module.exports = { redeemPairs, buildApprove, allowance, renewBuy, depositLiquidity, keypair, connection, thinMarket, exitClock, keeperNudge, treasuryUsdc, memo, closeMarket, reclaimMarket, grantUsdc, buildPacificaFund, PAC_USDC: PAC_USDC.toBase58(), PROGRAM_ID: PROGRAM_ID.toBase58(), USDC_MINT: USDC_MINT.toBase58(), builderStatus, topUpBuilder, faucet, treasury, buildPayment,
   createMarket, readMarkets, resolveMarket, buildTrade, submit, messageOf, wallet };

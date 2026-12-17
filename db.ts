@@ -246,4 +246,15 @@ export async function migrate() {
     updated_at timestamptz not null default now()
   )`);
   await q(`create index if not exists cover_renewals_active on cover_renewals (active, pda)`);
+  // MCP and API keys (10.12.2026): plans for agents, hashed keys, daily use, webhooks
+  await q(`alter table checks add column if not exists p_dir double precision`);
+  await q(`create table if not exists pending_tx (ref text primary key, data jsonb not null, exp timestamptz not null)`);
+  await q(`alter table accounts add column if not exists mcp_plan text`);
+  await q(`alter table accounts add column if not exists mcp_until timestamptz`);
+  await q(`alter table accounts add column if not exists mcp_extra integer not null default 0`);
+  await q(`create table if not exists api_keys (id serial primary key, hash text not null unique, prefix text not null, wallet text not null, name text,
+    created_at timestamptz not null default now(), revoked_at timestamptz)`);
+  await q(`create table if not exists api_usage (key_id integer not null, day date not null, n integer not null default 0, primary key (key_id, day))`);
+  await q(`create table if not exists api_hooks (id serial primary key, owner text not null, address text not null, url text not null,
+    threshold double precision not null default 0.15, fired_at timestamptz, created_at timestamptz not null default now())`);
 }

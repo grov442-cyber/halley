@@ -376,6 +376,8 @@ async function buildPayAtTouch(user, m, amount, { sponsor = false } = {}) {
   const raw = Math.floor(amount * 1e6);
   const tx = new Transaction().add(
     createAssociatedTokenAccountIdempotentInstruction(payer, getAssociatedTokenAddressSync(mint, u), u, mint),
+    // the reserve's YES account: created here by the sponsor, so the holder needs no SOL for its rent
+    createAssociatedTokenAccountIdempotentInstruction(payer, getAssociatedTokenAddressSync(yes, auth, true), auth, yes),
     ix("pay_at_touch", [key(u, true, true), key(CONFIG(), false, true), key(touchPda(mk), false, true), key(auth), key(mint), key(yes),
       key(getAssociatedTokenAddressSync(yes, u), false, true), key(getAssociatedTokenAddressSync(yes, auth, true), false, true),
       key(getAssociatedTokenAddressSync(mint, u), false, true), key(getAssociatedTokenAddressSync(mint, auth, true), false, true),
