@@ -16,7 +16,7 @@ Built after the Solana deadline, so listed apart; the 8 Dec submission is judged
   and a day before the outcome, then scored: touched or not, and what the trader did. 358 such forecasts so far, all
   on chain; Halley said 56% on average, 50% were touched. Row by row at [halley.live/watch](https://halley.live/watch),
   as JSON at `/api/watch/ledger`.
-- **[CALIBRATION.md](CALIBRATION.md)**, rebuilt from the live numbers by `ci/calibration.mjs` (no keys, public API
+- **[CALIBRATION.md](CALIBRATION.md), rebuilt every day** by a GitHub Action (`ci/calibration.mjs`, no keys, public API
   only): what Halley said against what happened, bin by bin with 95% intervals, misses and weak spots included.
 - **Pay at the touch, live.** On 11 Dec SOL touched an insured level; Halley's program read Pyth, recorded the touch
   on chain, and the holder sold YES to the program's reserve right away (4.41 mUSDC), before the market closed.
