@@ -1,0 +1,23 @@
+name: calibration
+# Rebuild CALIBRATION.md and docs/calibration.svg from Halley's public API once a day, and commit them if they changed.
+on:
+  schedule:
+    - cron: "15 6 * * *"
+  workflow_dispatch:
+permissions: { contents: write }
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node ci/calibration.mjs https://halley.live
+      - name: Commit the report
+        run: |
+          git diff --quiet -- CALIBRATION.md docs/calibration.svg && exit 0
+          git config user.name "Halley"
+          git config user.email "dev@halley.invalid"
+          git add CALIBRATION.md docs/calibration.svg
+          git commit -m "Calibration report $(date -u +%F)"
+          git push
