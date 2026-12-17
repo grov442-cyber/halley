@@ -653,6 +653,9 @@ const ckSetDays = seg($('#ckDays'), b => { CK.days = +b.dataset.d; runCheck(); }
   const m = /^\/c\/([a-z0-9]{1,12})-(\d{1,3}(?:\.5)?)x-(long|short)(?:-(\d{1,2})d)?\/?$/i.exec(location.pathname); if (!m) return;
   CK.asset = 'c:' + m[1].toUpperCase(); CK.label = m[1].toUpperCase(); CK.lev = Math.min(50, +m[2]); CK.side = m[3].toLowerCase(); CK.days = m[4] ? +m[4] : 7;
   if (![0, 1, 3, 7, 14].includes(CK.days)) CK.days = 7;
+  // entry, stop and target travel in the query, so the link opens the same check and not only its base case
+  const qs = new URLSearchParams(location.search);
+  for (const [k, s] of [['entry', '#ckEntry'], ['stop', '#ckStop'], ['target', '#ckTarget']]) { const v = +qs.get(k); if (v > 0) $(s).value = v; }
   $('#ckLev').value = CK.lev; $('#ckLevV').textContent = CK.lev + '×'; ckSetSide(CK.side); ckSetDays(CK.days); $('#ckQ').value = CK.label;
   history.replaceState(null, '', location.pathname + '#check');
 })();
@@ -662,7 +665,9 @@ $('#ckCover').addEventListener('input', costLine);
 $('#ckForm').addEventListener('submit', ev => ev.preventDefault());
 $('#ckShare')?.addEventListener('click', () => {
   if (!CK.asset.startsWith('c:')) return toast('Links work for coins in the engine list.');
-  const u = `${location.origin}/c/${CK.asset.slice(2).toLowerCase()}-${CK.lev}x-${CK.side}${CK.days !== 7 ? '-' + CK.days + 'd' : ''}`;
+  const qs = new URLSearchParams();
+  for (const [k, s] of [['entry', '#ckEntry'], ['stop', '#ckStop'], ['target', '#ckTarget']]) if (+$(s).value > 0) qs.set(k, $(s).value);
+  const u = `${location.origin}/c/${CK.asset.slice(2).toLowerCase()}-${CK.lev}x-${CK.side}${CK.days !== 7 ? '-' + CK.days + 'd' : ''}${qs.size ? '?' + qs : ''}`;
   navigator.clipboard?.writeText(u); toast('Copied: ' + u.replace(/^https?:\/\//, ''));
 });
 
@@ -701,15 +706,17 @@ $('#ckShare')?.addEventListener('click', () => {
 
 let ckSeq = 0;
 async function runCheck() {
-  const my = ++ckSeq; $('#ckOut').classList.add('skel');
+  // the old answer stops being valid the moment the inputs change: nothing can be insured or opened on it meanwhile
+  const my = ++ckSeq; $('#ckOut').classList.add('skel'); CK.res = null; ckLock(true);
   const p = new URLSearchParams({ asset: CK.asset, side: CK.side, leverage: CK.lev, days: CK.days });
   for (const [k, s] of [['entry', '#ckEntry'], ['stop', '#ckStop'], ['target', '#ckTarget']]) if ($(s).value) p.set(k, $(s).value);
   try {
     const r = await api('/api/check?' + p);
-    if (my !== ckSeq) return; CK.res = r; renderCheck(); loadFc();
-  } catch (e) { if (my === ckSeq) { $('#ckWho').textContent = ckErr(e); } }
+    if (my !== ckSeq) return; CK.res = r; $('#ckOut').classList.remove('stale'); renderCheck(); loadFc();
+  } catch (e) { if (my === ckSeq) { $('#ckWho').textContent = ckErr(e) + ' The numbers below are from the last check and no longer apply.'; $('#ckOut').classList.add('stale'); } }
   finally { if (my === ckSeq) $('#ckOut').classList.remove('skel'); }
 }
+function ckLock(on) { for (const s of ['#ckInsure', '#ckOpenBtn']) { const b = $(s); if (b) b.disabled = on; } }
 const holdText = d => d ? `${d} day${d > 1 ? 's' : ''}` : '10 minutes (demo)';
 function renderCheck() {
   const r = CK.res, a = r.asset, L = r.liquidation, eng = a.engine;
@@ -717,7 +724,7 @@ function renderCheck() {
   $('#ckWho').textContent = `${a.name} · ${fmtPx(a.price)} · ${r.side} ${r.leverage}× from ${fmtPx(r.entry)}`;
   $('#ckWhen').textContent = 'by ' + new Date(r.closesAt).toUTCString().slice(5, 22) + ' UTC';
   $('#ckTouch').textContent = pctS(L.touch);
-  $('#ckLiq').textContent = fmtPx(L.price); $('#ckLiqD').textContent = `${(L.distance * 100).toFixed(1)}% away`;
+  $('#ckLiq').textContent = fmtPx(L.price); $('#ckLiqD').textContent = `${((L.movePct ?? L.distance) * 100).toFixed(1)}% away`;
   $('#ckSafe').textContent = L.maxLeverage == null ? 'none' : `up to ${L.maxLeverage}×`;
   $('#ckBar').style.width = Math.min(100, L.touch * 100) + '%';
   const f = [
@@ -769,13 +776,17 @@ function costLine() {
   const p = Math.max(.01, Math.min(.99, r.liquidation.touch)), cover = Math.max(1, +$('#ckCover').value || 0);
   const cost = Math.max(1, Math.ceil(cover * p / .98 * 1.05 * 100) / 100);
   CK.cost = cost;
-  $('#ckCost').textContent = r.liquidation.touch < .01 ? 'Under 1%: insuring this costs more in fees than it is worth.' : `≈ ${cost.toFixed(2)} mUSDC for ${cover} mUSDC of cover · 2% fee · price moves as you buy · devnet test funds`;
-  $('#ckInsure').disabled = r.liquidation.touch < .01;
+  // the minimum price is 1 mUSDC: a cover that pays no more than it costs is no cover, so it cannot be bought
+  const net = cover - cost, pointless = net < 0.01;
+  $('#ckCost').textContent = r.liquidation.touch < .01 ? 'Under 1%: insuring this costs more in fees than it is worth.'
+    : pointless ? `At ${cover} mUSDC of cover the minimum price of 1 mUSDC takes the whole payout. Raise the cover to insure.`
+    : `≈ ${cost.toFixed(2)} mUSDC for ${cover} mUSDC of cover · 2% fee · price moves as you buy · devnet test funds`;
+  $('#ckInsure').disabled = r.liquidation.touch < .01 || pointless;
   /* both outcomes before you pay, in the same units */
   let pay = $('#ckPay');
   if (!pay) { pay = document.createElement('div'); pay.id = 'ckPay'; pay.className = 'ck-pay small'; $('#ckCost').after(pay); }
-  pay.classList.toggle('hidden', r.liquidation.touch < .01);
-  pay.innerHTML = `<div><b>Touched ${esc(fmtPx(r.liquidation.price))}</b><span>cover pays ${cover} mUSDC · net +${(cover - cost).toFixed(2)}</span></div>`
+  pay.classList.toggle('hidden', r.liquidation.touch < .01 || pointless);
+  pay.innerHTML = `<div><b>Touched ${esc(fmtPx(r.liquidation.price))}</b><span>cover pays ${cover} mUSDC · net ${net >= 0 ? '+' : '−'}${Math.abs(net).toFixed(2)}</span></div>`
     + `<div><b>Not touched</b><span>you lose ${cost.toFixed(2)} mUSDC, the trade runs on</span></div>`;
 }
 $('#ckInsure').addEventListener('click', async () => {
@@ -787,7 +798,7 @@ $('#ckInsure').addEventListener('click', async () => {
     loadLive(); await openMarketView(m.pda, m);
     const amt = $('#mkAmt'); if (amt) { amt.value = CK.cost.toFixed(2); await trade('buyYes'); }
   } catch (e) { toast(ckErr(e)); }
-  finally { b.disabled = false; b.textContent = 'Insure'; }
+  finally { b.textContent = 'Insure'; b.disabled = !CK.res; costLine(); }
 });
 /* funding cover: three lines priced on Hyperliquid's own funding history for this coin, side and hold */
 let fcSeq = 0;
@@ -889,7 +900,7 @@ function posCard(p, i) {
       <label class="amt"><span>Cover</span><input id="pcCov${i}" type="number" min="1" max="${covMax(p)}" step="1" value="${covMax(p)}" inputmode="decimal"><span class="t3">mUSDC</span></label>
       <button class="btn btn-acc pc-buy" data-i="${i}" type="button" ${pol.fair == null || pol.fair < .01 ? 'disabled' : ''}>${pol.fair == null ? 'Too far to price' : pol.fair < .01 ? 'Under 1%: not worth it' : 'Insure ' + hrsText(h)}</button></div>` : '';
   return `<div class="panel pc">${head}
-    <div class="pc-m"><div><span class="k">Mark</span><b class="num">${fmtPx(p.mark)}</b></div><div><span class="k">Liquidation</span><b class="num">${fmtPx(L.price)}</b><small class="t3 num">${(L.distance * 100).toFixed(1)}% away</small></div>
+    <div class="pc-m"><div><span class="k">Mark</span><b class="num">${fmtPx(p.mark)}</b></div><div><span class="k">Liquidation</span><b class="num">${fmtPx(L.price)}</b><small class="t3 num">${((L.movePct ?? L.distance) * 100).toFixed(1)}% away</small></div>
       <div><span class="k">Model</span><b>${p.model === 'engine' ? 'Halley engine' : 'open model'}</b><small class="t3 num">${L.calibration?.coverage80 != null ? `80% ranges held ${pct(L.calibration.coverage80)}` : 'CoinGecko history'}</small></div></div>
     <div class="pc-ts">${touch}</div>${carryNote(p)}${plan}${actRow(p, i)}${ins}</div>`;
 }
@@ -1522,7 +1533,7 @@ function renderProfile() {
       const L = p.liquidation;
       return `<tr><td>${av(p.coin)}<b>${esc(p.coin)}</b> <span class="t3">${esc(p.side)}${p.leverage ? ` ${Number(p.leverage).toFixed(1)}×` : ''}</span></td>
         <td class="r num">${p.sizeUsd ? '$' + Math.round(p.sizeUsd).toLocaleString('en') : '—'}</td>
-        <td class="r num">${L ? (L.note ? 'at or past' : '$' + Number(L.price.toPrecision(5)) + ` <span class="t3">${(L.distance * 100).toFixed(1)}%</span>`) : '—'}</td>
+        <td class="r num">${L ? (L.note ? 'at or past' : '$' + Number(L.price.toPrecision(5)) + ` <span class="t3">${((L.movePct ?? L.distance) * 100).toFixed(1)}%</span>`) : '—'}</td>
         ${[0, 1, 2].map(k => `<td class="r num">${L?.touch ? p1(L.touch[k]) : '—'}</td>`).join('')}</tr>`; }).join('')}</tbody></table>`;
   acTrade();
   // plan

@@ -2,7 +2,7 @@
 
 Updated 2026-12-17 from [halley.live/api/quality](https://halley.live/api/quality) and [halley.live/api/watch/ledger](https://halley.live/api/watch/ledger) by `ci/calibration.mjs`.
 Every forecast below was hashed onto Solana devnet minutes after it was made, before its outcome was known
-(140 memo commits so far, 13929 forecasts, [latest](https://explorer.solana.com/tx/jyHHNKmsqpN1mHPDmvz2kLp7C2CfL2QryUXKp16gkCkbANgAda4uUzjzJfM2ZQ5pmwMKFE4ofpEnfQ55DmXJ7cx?cluster=devnet)). Misses are counted like hits.
+(141 memo commits so far, 14026 forecasts, [latest](https://explorer.solana.com/tx/2CnXypvzPW6EU1FjQHkb7iKNkhwKvvSMKMfmEVu9jWQDzFVAgM3owU9zyh7Z7kt3aNUiMRQEwqFzK5jJQP9d1eVy?cluster=devnet)). Misses are counted like hits.
 
 ![Reliability diagram](docs/calibration.svg)
 
@@ -27,9 +27,12 @@ Separation: positions Halley put at 30%+ were touched in 50.8% of cases, those u
 
 ### Every number at 30% or more, with its commit
 
-358 forecasts at 30%+, 358 of them in a Solana commit. Settled: 274. Halley said 56.4% on average;
-the liquidation price was touched in 52.2%. The venue liquidated 72: a touch is not always a
-liquidation, because traders add margin, cut size or close first.
+379 forecasts at 30%+. 335 count: their odds were in a Solana memo before anything happened to the position
+(median 3 min after pricing, at most 6). 44 are left out because the trader acted in those minutes.
+Of those that count, 242 are settled. Halley said 55.8% on average; the liquidation price was touched in
+50.4%. The venue liquidated 63 after the commit: a touch is not always a liquidation,
+because traders add margin, cut size or close first. The touch is read from CoinGecko's hourly path, which cannot say whether
+it fell in the minutes between pricing and the commit.
 Row by row, with the transaction of each: [halley.live/watch](https://halley.live/watch). To verify one: `GET /api/commits/<commit_id>`, hash the
 lines with SHA-256, compare with the memo of the transaction.
 
@@ -50,7 +53,7 @@ All of them: 4256 forecasts, Brier 0.1330 against 0.1234 for the reference. Raw 
 
 ## Recalibration, by declared rules
 
-- Positions: off. Declared 14.12.2026: position odds are recalibrated only when, on position checks it never saw, the fit beats the raw odds across at least 20 rounds with the 95% interval of the gain below zero. So far: 9 rounds, Brier 0.0768 raw, 0.0818 recalibrated on checks it never saw.
+- Positions: off. Declared 14.12.2026: position odds are recalibrated only when, on position checks it never saw, the fit beats the raw odds across at least 20 rounds with the 95% interval of the gain below zero. So far: 10 rounds, Brier 0.0749 raw, 0.0805 recalibrated on checks it never saw.
 - Price levels: on (anchor). Brier 0.1330 raw, 0.1231 after.
 
 The rules were written down before the data that decides them existed; the code that applies them is in `server.ts` (`recalFit`) and `calib.ts`.

@@ -237,7 +237,7 @@ function card(p, i) {
   if (L.note) return `<div class="card">${head}<div class="pad no">At or past the liquidation price ${px(L.price)}.</div></div>`;
   const hz = ME.settings?.horizon ?? 24, k = Math.max(0, L.horizons.indexOf(hz));
   const kv = `<div class="kv"><div><span>Mark</span><b class="num">${px(p.mark)}</b></div><div><span>Liquidation</span><b class="num">${px(L.price)}</b></div>
-    <div><span>Distance</span><b class="num">${(L.distance * 100).toFixed(1)}%</b></div><div><span>Size</span><b class="num">${usd(p.sizeUsd)}</b></div>
+    <div><span>Distance</span><b class="num">${((L.movePct ?? L.distance) * 100).toFixed(1)}%</b></div><div><span>Size</span><b class="num">${usd(p.sizeUsd)}</b></div>
     ${Number.isFinite(p.unrealizedPnl) ? `<div><span>PnL</span><b class="num ${p.unrealizedPnl >= 0 ? 'yes' : 'no'}">${p.unrealizedPnl >= 0 ? '+' : '−'}${usd(Math.abs(p.unrealizedPnl))}</b></div>` : ''}</div>`;
   const minis = L.touch.map((t, j) => `<div class="mini ${j === k ? 'on' : ''}"><span class="k">in ${hrs(L.horizons[j])}</span><b class="num" style="color:${riskColor(t)}">${pctS(t)}</b><div class="bar"><i data-w="${Math.min(100, Math.max(t ? 3 : 0, (t ?? 0) * 100))}%" style="background:${riskColor(t)}"></i></div></div>`).join('');
   const pl = p.plan;
@@ -315,7 +315,7 @@ function renderCheck() {
   const r = CK.res, L = r.liquidation, a = r.asset;
   const cost = Math.max(1, Math.ceil(20 * Math.max(.01, L.touch) / .98 * 1.05 * 100) / 100);
   $('#ckOut').innerHTML = `<div class="pc-h">${coinAv(a.symbol)}<b>${esc(a.symbol)}</b><span class="sp"></span><span class="t3 small">${px(a.price)} · ${a.engine ? 'Halley engine' : 'open model'}</span></div>
-    <div class="hero-risk">${gauge(L.touch, 'liquidation in ' + r.days + 'd')}<div class="kv"><div><span>Liquidation</span><b class="num">${px(L.price)}</b></div><div><span>Distance</span><b class="num">${(L.distance * 100).toFixed(1)}%</b></div>
+    <div class="hero-risk">${gauge(L.touch, 'liquidation in ' + r.days + 'd')}<div class="kv"><div><span>Liquidation</span><b class="num">${px(L.price)}</b></div><div><span>Distance</span><b class="num">${((L.movePct ?? L.distance) * 100).toFixed(1)}%</b></div>
       <div><span>Safe leverage</span><b class="num">${L.maxLeverage == null ? 'none' : 'up to ' + L.maxLeverage + '×'}</b></div><div><span>Your leverage</span><b class="num">${r.leverage}×</b></div></div></div>
     <div class="plan ${L.maxLeverage != null && r.leverage <= L.maxLeverage ? 'ok' : 'bad'}">${L.maxLeverage != null && r.leverage <= L.maxLeverage ? ICON.ok : ICON.warn}<span>${L.calibration?.coverage80 != null ? `Model honesty: 80% ranges held ${pct(L.calibration.coverage80)} of ${Math.round(L.calibration.n / 1000)}K checks on history.` : 'Open model on CoinGecko history.'} Held ${r.days} day${r.days > 1 ? 's' : ''}, to ${new Date(r.closesAt).toUTCString().slice(5, 16)}.</span></div>${cgBox(r)}
     <div class="ins"><div class="t">${ICON.shield}Insure this position</div><p>Insure it: pays 1 mUSDC per unit if ${esc(a.symbol)} touches ${px(L.price)} before the date. About ${cost.toFixed(2)} mUSDC for 20 mUSDC of cover.</p>
@@ -584,7 +584,7 @@ async function loadProfile() {
       <div class="card"><small>Underwrote</small><b class="num">${U.n}</b><span>${U.n ? `${sgn(U.result)} · ${U.won} of ${U.settled} kept` : 'no cover sold yet'}</span></div>
     </div>
     ${ps.length ? `<h3 class="me-h">Your perps <span class="t3">${[...new Set(ps.map(p => ({ jupiter: 'Jupiter Perps', hyperliquid: 'Hyperliquid', pacifica: 'Pacifica testnet' })[p.venue] ?? p.venue))].join(', ')}</span></h3>
-    <div class="card list">${ps.map(p => { const L = p.liquidation; return `<div class="it"><span class="me-pos">${coinAv(p.coin)}<span>${esc(p.coin)} ${esc(p.side)}${p.leverage ? ` ${Number(p.leverage).toFixed(1)}×` : ''}<small>${L ? (L.note ? 'at or past liquidation' : `liquidation ${px(L.price)}, ${(L.distance * 100).toFixed(1)}% away`) : 'no liquidation price'}</small></span></span><b class="num">${L?.touch ? pctS(L.touch[1]) : '—'}<small>in 24h</small></b></div>`; }).join('')}</div>` : ''}
+    <div class="card list">${ps.map(p => { const L = p.liquidation; return `<div class="it"><span class="me-pos">${coinAv(p.coin)}<span>${esc(p.coin)} ${esc(p.side)}${p.leverage ? ` ${Number(p.leverage).toFixed(1)}×` : ''}<small>${L ? (L.note ? 'at or past liquidation' : `liquidation ${px(L.price)}, ${((L.movePct ?? L.distance) * 100).toFixed(1)}% away`) : 'no liquidation price'}</small></span></span><b class="num">${L?.touch ? pctS(L.touch[1]) : '—'}<small>in 24h</small></b></div>`; }).join('')}</div>` : ''}
     <h3 class="me-h">Plan</h3>
     <div class="card me-plan">
       <div class="pl-t"><b>${pro ? 'Pro' : 'Free'} plan</b><span class="t3">${pro ? `until ${until}` : 'no charge'}</span></div>

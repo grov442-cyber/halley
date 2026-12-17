@@ -224,25 +224,35 @@ export async function watchSummary(q: Q) {
 }
 
 /** The ledger: every position Halley priced at 30% or more to be liquidated within 24 hours, with the Solana commit that
-    holds those odds (sent minutes after the round, long before the 24 hours end), whether the liquidation price was then
-    touched (CoinGecko's hourly path, the same rule as every check) and the first thing the trader did. Each pricing round
+    holds those odds, whether the liquidation price was then touched (CoinGecko's hourly path, the same rule as every
+    check) and the first thing the trader did. Times: snap_at = when the position was read from the venue; check_at = when
+    Halley priced it (up to an hour later, from that reading); commit_at = when the odds were on Solana (minutes later).
+    A row counts only if nothing happened to the position between pricing and the commit: otherwise the outcome had
+    started before the odds were on record, so it is shown, marked early, and left out of the totals. Each pricing round
     is its own forecast, so a position that stays at risk shows up once per round. No wallets. */
-export async function watchLedger(q: Q) {
-  const rows = await q(`select s.id, s.venue, s.coin, s.side, s.size_usd, s.leverage, s.liq_price, s.mark, s.p24, s.made_at,
-      c.id check_id, c.made_at check_at, c.due_at, c.touched, c.resolved_at,
-      cm.id commit_id, cm.at commit_at, cm.tx, cm.seal_tx, cm.seal_index, ev.kind fate, ev.at fate_at
-    from pos_snapshots s join checks c on c.id = s.check_id
+const EV = `e.wallet = s.wallet and e.venue = s.venue and e.coin = s.coin and e.side = s.side`;
+const LEDGER_FROM = `from pos_snapshots s join checks c on c.id = s.check_id
     left join lateral (select id, at, tx, seal_tx, seal_index from commits where kind = 'checks' and tx is not null and c.id between first_id and last_id order by id limit 1) cm on true
-    left join lateral (select kind, at from pos_events e where e.wallet = s.wallet and e.venue = s.venue and e.coin = s.coin and e.side = s.side
-      and e.at > c.made_at and e.at <= c.made_at + interval '24 hours 30 minutes' and e.kind in ('liquidated','closed','reduced','margin_added') order by e.at limit 1) ev on true
+    left join lateral (select kind, at from pos_events e where ${EV} and e.at > c.made_at and e.at <= c.made_at + interval '24 hours 30 minutes'
+      and e.kind in ('liquidated','closed','reduced','margin_added') order by e.at limit 1) ev on true`;
+const EARLY = `(cm.tx is null or (ev.at is not null and ev.at <= cm.at))`;
+export async function watchLedger(q: Q) {
+  const rows = await q(`select s.id, s.venue, s.coin, s.side, s.size_usd, s.leverage, s.liq_price, s.mark, s.p24, s.made_at snap_at,
+      c.id check_id, c.made_at check_at, c.due_at, c.touched, c.resolved_at,
+      cm.id commit_id, cm.at commit_at, cm.tx, cm.seal_tx, cm.seal_index, ev.kind fate, ev.at fate_at, ${EARLY} early
+    ${LEDGER_FROM}
     where s.p24 >= 0.3 and c.made_at > now() - interval '14 days' order by c.made_at desc, s.p24 desc limit 300`);
-  const [all] = await q(`select count(*)::int n, count(cm.tx)::int sealed, count(c.touched)::int settled,
-      count(*) filter (where c.touched)::int touched, avg(s.p24) filter (where c.touched is not null)::float8 said,
-      count(*) filter (where c.touched is not null and exists (select 1 from pos_events e where e.wallet = s.wallet and e.venue = s.venue and e.coin = s.coin
-        and e.side = s.side and e.kind = 'liquidated' and e.at > c.made_at and e.at <= c.made_at + interval '24 hours 30 minutes'))::int liquidated
-    from pos_snapshots s join checks c on c.id = s.check_id
-    left join lateral (select tx from commits where kind = 'checks' and tx is not null and c.id between first_id and last_id limit 1) cm on true
+  const [all] = await q(`select count(*)::int n, count(*) filter (where ${EARLY})::int early, count(*) filter (where not ${EARLY})::int counted,
+      count(c.touched) filter (where not ${EARLY})::int settled, count(*) filter (where c.touched and not ${EARLY})::int touched,
+      avg(s.p24) filter (where c.touched is not null and not ${EARLY})::float8 said,
+      count(*) filter (where c.touched is not null and not ${EARLY} and exists (select 1 from pos_events e where ${EV} and e.kind = 'liquidated'
+        and e.at > cm.at and e.at <= c.made_at + interval '24 hours 30 minutes'))::int liquidated,
+      percentile_cont(0.5) within group (order by extract(epoch from cm.at - c.made_at))::float8 commit_lag_s,
+      max(extract(epoch from cm.at - c.made_at))::float8 commit_lag_max_s
+    ${LEDGER_FROM}
     where s.p24 >= 0.3`);
-  return { rows, total: all, verify: "GET /api/commits/<commit_id> returns the exact lines that were hashed; the check_id line holds these odds. Hash the lines with SHA-256 and compare with the memo of the transaction on Solana devnet.",
-    note: "touched = the liquidation price was reached within 24 hours on CoinGecko's hourly path; fate = the first change Watch logged for the position in that window" };
+  return { rows, total: all,
+    verify: "GET /api/commits/<commit_id> returns the exact lines that were hashed; the check_id line holds these odds. Hash the lines with SHA-256 and compare with the memo of the transaction on Solana devnet.",
+    times: "snap_at: position read from the venue. check_at: Halley priced it. commit_at: the odds were in a Solana memo. fate_at: the first change Watch logged after pricing.",
+    note: "touched = the liquidation price was reached within 24 hours of check_at on CoinGecko's hourly path (an hourly path cannot say if a touch fell in the minutes before commit_at). early = the position changed before its commit, or no commit: shown, not counted." };
 }

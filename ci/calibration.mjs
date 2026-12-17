@@ -65,9 +65,12 @@ ${sep ? `Separation: positions Halley put at 30%+ were touched in ${pct(sep.grou
 
 ### Every number at 30% or more, with its commit
 
-${t.n ?? 0} forecasts at 30%+, ${t.sealed ?? 0} of them in a Solana commit. Settled: ${t.settled ?? 0}. Halley said ${pct(t.said)} on average;
-the liquidation price was touched in ${t.settled ? pct(t.touched / t.settled) : "n/a"}. The venue liquidated ${t.liquidated ?? 0}: a touch is not always a
-liquidation, because traders add margin, cut size or close first.
+${t.n ?? 0} forecasts at 30%+. ${t.counted ?? 0} count: their odds were in a Solana memo before anything happened to the position
+(median ${t.commit_lag_s != null ? Math.round(t.commit_lag_s / 60) : "n/a"} min after pricing, at most ${t.commit_lag_max_s != null ? Math.round(t.commit_lag_max_s / 60) : "n/a"}). ${t.early ?? 0} are left out because the trader acted in those minutes.
+Of those that count, ${t.settled ?? 0} are settled. Halley said ${pct(t.said)} on average; the liquidation price was touched in
+${t.settled ? pct(t.touched / t.settled) : "n/a"}. The venue liquidated ${t.liquidated ?? 0} after the commit: a touch is not always a liquidation,
+because traders add margin, cut size or close first. The touch is read from CoinGecko's hourly path, which cannot say whether
+it fell in the minutes between pricing and the commit.
 Row by row, with the transaction of each: [halley.live/watch](${BASE}/watch). To verify one: \`GET /api/commits/<commit_id>\`, hash the
 lines with SHA-256, compare with the memo of the transaction.
 

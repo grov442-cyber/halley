@@ -495,7 +495,7 @@ async function checkTrade(b: any) {
   return {
     asset: { key: a.key, symbol: a.symbol, name: a.name, price: a.price, engine: Boolean(a.engine), liquidityUsd: a.liquidityUsd ?? null },
     side, leverage, entry, days, closesAt: new Date(Date.now() + hours * 3600e3).toISOString(),
-    liquidation: { price: risk.liquidationPrice, distance: liqDist, touch: risk.touch, maxLeverage: risk.maxLeverage, maxRisk: MAX_RISK,
+    liquidation: { price: risk.liquidationPrice, distance: liqDist, movePct: Math.abs(risk.liquidationPrice / a.price - 1), touch: risk.touch, maxLeverage: risk.maxLeverage, maxRisk: MAX_RISK,
       source: risk.source, calibration: risk.calibration },
     stop: stop ? { price: stop, touch: st!.p } : null,
     target: target ? { price: target, touch: tg!.p } : null,
@@ -599,7 +599,7 @@ async function positionCard(p: any) {
     const f = h === 4 ? touch[0] : h === 24 ? touch[1] : h === 168 ? touch[2] : crossed(L) ? 1 : await touchSafe(A, L, h);
     return { hours: h, barrier: Number(L.toPrecision(6)), fair: f, payoutUsdc: cover, costUsdc: f != null ? cover * f / 0.98 : null };
   })) : [];
-  return { ...base, liquidation: { price: liq, distance: Math.abs(Math.log(liq / spot)), touch, ...(touch !== touchRaw ? { touchRaw, recalibrated: true } : {}), horizons: HORIZONS,
+  return { ...base, liquidation: { price: liq, distance: Math.abs(Math.log(liq / spot)), movePct: Math.abs(liq / spot - 1), touch, ...(touch !== touchRaw ? { touchRaw, recalibrated: true } : {}), horizons: HORIZONS,
     drift: carry ? { usdPerHour: carry.usdPerHour, ratePerHour: carry.ratePerHour, levels, source: carry.source } : null,
     source: r24.source, calibration: r24.calibration }, plan: { ...plan, safe: !tooClose }, policies, market };
 }
@@ -2364,7 +2364,7 @@ async function clinkMeta(path: string, site: string) {
   const t = Array.isArray(r?.liquidation?.touch) ? r.liquidation.touch.at(-1) : r?.liquidation?.touch;
   const pc = (x: number) => x < 0.001 ? "under 0.1%" : (x * 100).toFixed(x < 0.1 ? 1 : 0) + "%";
   const title = r ? `${sym} ${lev}× ${side}: ${pc(Number(t))} chance of liquidation in ${days} day${days > 1 ? "s" : ""}` : `${sym} ${lev}× ${side}: liquidation odds`;
-  const desc = r ? `Liquidation at ${fmtStrike(r.liquidation.price)}, ${(Math.abs(r.liquidation.distance) * 100).toFixed(1)}% away. The safest leverage for this hold is ${r.liquidation.maxLeverage ?? "—"}×. Check it, then insure it on Solana.` : "Check the chance a perp position gets liquidated, then insure it on Solana.";
+  const desc = r ? `Liquidation at ${fmtStrike(r.liquidation.price)}, ${((r.liquidation.movePct ?? r.liquidation.distance) * 100).toFixed(1)}% away. The safest leverage for this hold is ${r.liquidation.maxLeverage ?? "—"}×. Check it, then insure it on Solana.` : "Check the chance a perp position gets liquidated, then insure it on Solana.";
   const esc = (x: string) => x.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
   return { title: title + " · Halley", head: `<meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(desc)}"><meta property="og:url" content="${esc(site + path)}"><meta property="og:site_name" content="Halley"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="${esc(title)}"><meta name="twitter:description" content="${esc(desc)}">`, desc: esc(desc) };
 }
@@ -2397,7 +2397,7 @@ async function serveStatic(res: ServerResponse, path: string, lang: Lang = "en",
   let file = join(PUBLIC, p);
   if (!file.startsWith(PUBLIC)) return send(res, 400, { error: "bad_path" });
   try { if ((await stat(file)).isDirectory()) file = join(file, "index.html"); }
-  catch { file = join(PUBLIC, "index.html"); } // single page: unknown paths get the app
+  catch { file = join(PUBLIC, "index.html"); if (p !== "/app") p = "/index.html"; } // single page: unknown paths get the app
   try {
     let body: Buffer | string = await readFile(file);
     const ext = extname(file);
@@ -2405,6 +2405,13 @@ async function serveStatic(res: ServerResponse, path: string, lang: Lang = "en",
       body = body.toString().replaceAll("__V__", BUILD);
       if (cm && !/<meta name="description"/.test(body)) body = body.replace("</head>", `<meta name="description" content="">\n</head>`);
       if (cm) body = body.replace(/<title>[^<]*<\/title>/, `<title>${cm.title.replace(/</g, "&lt;")}</title>`).replace(/(<meta name="description" content=")[^"]*"/, `$1${cm.desc}"`).replace("</head>", cm.head + "</head>");
+      // every public page: a canonical address and a preview card built from its own title and description
+      if (!cm && !/rel="canonical"/.test(body)) {
+        const t = /<title>([^<]*)<\/title>/.exec(body)?.[1] ?? "Halley", d = /<meta name="description" content="([^"]*)"/.exec(body)?.[1] ?? "";
+        const u = SITE() + (p === "/index.html" ? "/" : p.replace(/index\.html$/, ""));
+        body = body.replace("</head>", `<link rel="canonical" href="${u}">` + (/property="og:title"/.test(body) ? "" :
+          `<meta property="og:title" content="${t}"><meta property="og:description" content="${d}"><meta property="og:url" content="${u}"><meta property="og:site_name" content="Halley"><meta property="og:type" content="website"><meta name="twitter:card" content="summary"><meta name="twitter:title" content="${t}"><meta name="twitter:description" content="${d}">`) + "</head>");
+      }
       if (lang !== "en") {
         // the page is translated before it is shown: hidden until public/i18n.js has run over it
         body = body.replace(/<html lang="en"/i, `<html lang="${lang}" class="i18n-wait"`)
@@ -2690,6 +2697,16 @@ createServer(async (req, res) => {
       res.writeHead(200, { ...SEC_HEADERS, "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=3600" });
       return res.end("window.I18N=" + JSON.stringify(I18N[im[1]]) + ";");
     }
+    // crawl rules and the map of public pages (the single-page fallback must not answer these with the app's HTML)
+    if (url.pathname === "/robots.txt") {
+      res.writeHead(200, { ...SEC_HEADERS, "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=86400" });
+      return res.end(`User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /tg/\n\nSitemap: ${SITE()}/sitemap.xml\n`);
+    }
+    if (url.pathname === "/sitemap.xml") {
+      res.writeHead(200, { ...SEC_HEADERS, "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=86400" });
+      return res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+        ["/", "/app", "/watch", "/judge", "/mcp/"].map(u => `  <url><loc>${SITE()}${u}</loc></url>`).join("\n") + `\n</urlset>\n`);
+    }
     const lang = langOf(req, url);
     return await serveStatic(res, url.pathname, lang, url.searchParams.has("lang"));
   } catch (e) {
@@ -2767,7 +2784,7 @@ function posLine(p: any, hz: number) {
   const L = p.liquidation, k = HZ.indexOf(hz);
   if (!p.covered || !L) return `${hx(posName(p))}`;
   if (L.note) return `<b>${hx(posName(p))}</b> at or past liquidation ${px(L.price)}`;
-  return `<b>${hx(posName(p))}</b>\nLiquidation ${px(L.price)}, ${(L.distance * 100).toFixed(1)}% away · chance in ${hzName(hz)}: <b>${pc(L.touch[k])}</b>`;
+  return `<b>${hx(posName(p))}</b>\nLiquidation ${px(L.price)}, ${((L.movePct ?? L.distance) * 100).toFixed(1)}% away · chance in ${hzName(hz)}: <b>${pc(L.touch[k])}</b>`;
 }
 function planLine(p: any) {
   const pl = p.plan; if (!pl || pl.safe) return "";
