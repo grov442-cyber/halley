@@ -1,8 +1,8 @@
 # Calibration report
 
-Updated 2026-12-25 from [halley.live/api/quality](https://halley.live/api/quality) and [halley.live/api/watch/ledger](https://halley.live/api/watch/ledger) by `ci/calibration.mjs`.
+Updated 2026-12-26 from [halley.live/api/quality](https://halley.live/api/quality) and [halley.live/api/watch/ledger](https://halley.live/api/watch/ledger) by `ci/calibration.mjs`.
 Every forecast below was hashed onto Solana devnet minutes after it was made, before its outcome was known
-(223 memo commits so far, 26511 forecasts, [latest](https://explorer.solana.com/tx/2fFHcCbJa4XpmrX81Gu63yKVhDbikcWUD6FFewx31BosAGSfYKsr8roTa5WVSqAJAiNknFzCzhrsdx4LSqyC28jj?cluster=devnet)). Misses are counted like hits.
+(235 memo commits so far, 28160 forecasts, [latest](https://explorer.solana.com/tx/2jB5z8fiRmp9zc6u9S6gxbj1E5SSjJ4d5Z7HbAK62kL35pDLJhDBpSNTx9zfhz6gepNQo9QxQZWsHeJvitQ9MoFj?cluster=devnet)). Misses are counted like hits.
 
 ![Reliability diagram](docs/calibration.svg)
 
@@ -13,24 +13,24 @@ liquidation price is touched within 24 hours; CoinGecko's hourly price path deci
 
 | Halley said | Forecasts | Said, average | Touched | 95% interval | Verdict |
 |---|---|---|---|---|---|
-| 0% to 2% | 3368 | 0.1% | 0.3% | 0.2% to 0.5% | said too little |
-| 2% to 5% | 227 | 3.3% | 4.4% | 2.7% to 7.2% | in range |
-| 5% to 10% | 233 | 7.4% | 4.7% | 2.9% to 7.6% | in range |
-| 10% to 20% | 317 | 14.5% | 13.2% | 10.4% to 16.7% | in range |
-| 20% to 35% | 322 | 27.6% | 24.8% | 21.1% to 29.0% | in range |
-| 35% to 50% | 304 | 42.6% | 39.1% | 34.7% to 43.8% | in range |
-| 50% to 70% | 430 | 59.9% | 55.1% | 51.2% to 59.0% | said too much |
-| 70% to 100% | 223 | 78.4% | 75.3% | 70.3% to 79.8% | in range |
+| 0% to 2% | 3650 | 0.1% | 0.3% | 0.2% to 0.5% | said too little |
+| 2% to 5% | 238 | 3.3% | 4.2% | 2.5% to 6.9% | in range |
+| 5% to 10% | 257 | 7.4% | 4.3% | 2.6% to 6.9% | said too much |
+| 10% to 20% | 339 | 14.5% | 13.9% | 11.1% to 17.2% | in range |
+| 20% to 35% | 346 | 27.5% | 25.4% | 21.8% to 29.5% | in range |
+| 35% to 50% | 327 | 42.6% | 39.4% | 35.1% to 44.0% | in range |
+| 50% to 70% | 448 | 59.9% | 55.4% | 51.5% to 59.2% | said too much |
+| 70% to 100% | 234 | 78.4% | 73.5% | 68.5% to 78.0% | said too much |
 
-All of them: 5424 forecasts, Brier 0.0642 against 0.0655 for the reference (the base rate of each slice: it knows the answer's average, Halley does not). Halley beats it.
-Separation: positions Halley put at 30%+ were touched in 52.1% of cases, those under 5% in 0.56%; AUC 0.939 on 5424 positions.
+All of them: 5839 forecasts, Brier 0.0638 against 0.0646 for the reference (the base rate of each slice: it knows the answer's average, Halley does not). Halley beats it.
+Separation: positions Halley put at 30%+ were touched in 51.8% of cases, those under 5% in 0.51%; AUC 0.939 on 5839 positions.
 
 ### Every number at 30% or more, with its commit
 
-901 forecasts at 30%+. 833 count: their odds were in a Solana memo before anything happened to the position
-(median 3 min after pricing, at most 7). 68 are left out because the trader acted in those minutes.
-Of those that count, 774 are settled. Halley said 55.4% on average; the liquidation price was touched in
-51.2%. The venue liquidated 211 after the commit: a touch is not always a liquidation,
+963 forecasts at 30%+. 894 count: their odds were in a Solana memo before anything happened to the position
+(median 3 min after pricing, at most 7). 69 are left out because the trader acted in those minutes.
+Of those that count, 833 are settled. Halley said 55.2% on average; the liquidation price was touched in
+50.8%. The venue liquidated 220 after the commit: a touch is not always a liquidation,
 because traders add margin, cut size or close first. The touch is read from CoinGecko's hourly path, which cannot say whether
 it fell in the minutes between pricing and the commit.
 Row by row, with the transaction of each: [halley.live/watch](https://halley.live/watch). To verify one: `GET /api/commits/<commit_id>`, hash the
@@ -40,20 +40,20 @@ lines with SHA-256, compare with the memo of the transaction.
 
 | Halley said | Forecasts | Said, average | Touched | 95% interval | Verdict |
 |---|---|---|---|---|---|
-| 0% to 2% | 1972 | 0.4% | 2.6% | 2.1% to 3.3% | said too little |
-| 2% to 5% | 632 | 3.3% | 3.0% | 2.1% to 4.3% | in range |
-| 5% to 10% | 592 | 7.2% | 15.4% | 13.1% to 18.0% | said too little |
-| 10% to 20% | 892 | 14.2% | 7.4% | 6.1% to 9.0% | said too much |
-| 20% to 35% | 1100 | 27.5% | 23.1% | 21.1% to 25.2% | said too much |
-| 35% to 50% | 1084 | 41.9% | 31.9% | 29.6% to 34.3% | said too much |
-| 50% to 70% | 936 | 60.5% | 54.6% | 51.9% to 57.3% | said too much |
-| 70% to 100% | 408 | 73.9% | 68.6% | 64.7% to 72.3% | said too much |
+| 0% to 2% | 2096 | 0.4% | 2.5% | 2.0% to 3.1% | said too little |
+| 2% to 5% | 660 | 3.4% | 2.9% | 2.0% to 4.2% | in range |
+| 5% to 10% | 632 | 7.3% | 14.4% | 12.3% to 16.8% | said too little |
+| 10% to 20% | 944 | 14.2% | 7.1% | 5.8% to 8.6% | said too much |
+| 20% to 35% | 1156 | 27.6% | 22.4% | 20.5% to 24.5% | said too much |
+| 35% to 50% | 1164 | 41.9% | 32.0% | 29.8% to 34.3% | said too much |
+| 50% to 70% | 984 | 60.6% | 54.2% | 51.5% to 56.8% | said too much |
+| 70% to 100% | 428 | 73.8% | 68.9% | 65.1% to 72.5% | said too much |
 
-All of them: 7616 forecasts, Brier 0.1276 against 0.1215 for the reference. Raw odds do not beat it; the recalibration below closes part of the gap.
+All of them: 8064 forecasts, Brier 0.1259 against 0.1197 for the reference. Raw odds do not beat it; the recalibration below closes part of the gap.
 
 ## Recalibration, by declared rules
 
-- Positions: off. Declared 14.12.2026: position odds are recalibrated only when, on position checks it never saw, the fit beats the raw odds across at least 20 rounds with the 95% interval of the gain below zero. So far: 22 rounds, Brier 0.0527 raw, 0.0525 recalibrated on checks it never saw.
-- Price levels: off. Brier 0.1276 raw, 0.1238 after.
+- Positions: off. Declared 14.12.2026: position odds are recalibrated only when, on position checks it never saw, the fit beats the raw odds across at least 20 rounds with the 95% interval of the gain below zero. So far: 24 rounds, Brier 0.0581 raw, 0.0578 recalibrated on checks it never saw.
+- Price levels: off. Brier 0.1264 raw, 0.1234 after.
 
 The rules were written down before the data that decides them existed; the code that applies them is in `server.ts` (`recalFit`) and `calib.ts`.
